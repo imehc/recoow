@@ -24,6 +24,10 @@ import java.time.Instant
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ReminderEditor(draft: ReminderDraft, state: RemindersState, vm: RemindersViewModel, onBack: () -> Unit) {
     val resources = LocalResources.current
+    // 重建或退出时组合先销毁、随后输入框才失焦，失焦会带着销毁前的文本再回调一次 onChange。
+    // 此时页面已不可见，不再回写草稿，避免覆盖已经恢复或已经关闭的内容。
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val update: (ReminderDraft) -> Unit = { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.CREATED)) vm.update(it) }
     val previous = state.records.firstOrNull { it.id == draft.id }
     val valid = draft.valid(previous, state.now, state.zone)
     val enabled = !state.busy
@@ -56,32 +60,32 @@ import java.time.Instant
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item {
                 RecordFormSection(stringResource(R.string.reminder_record_info)) {
-                    RecordFormText(stringResource(R.string.reminder_title), draft.title, { vm.update(draft.copy(title = it)) },
+                    RecordFormText(stringResource(R.string.reminder_title), draft.title, { update(draft.copy(title = it)) },
                         enabled = enabled, placeholder = "", error = titleError, tag = "reminder_title")
                     RecordFormDivider()
-                    ReminderIconPickerRow(draft.icon, { vm.update(draft.copy(icon = it)) }, enabled = enabled)
+                    ReminderIconPickerRow(draft.icon, { update(draft.copy(icon = it)) }, enabled = enabled)
                 }
             }
             item {
                 RecordFormSection(stringResource(R.string.reminder_schedule_section)) {
                     RecordChoice(stringResource(R.string.reminder_schedule), draft.kind,
                         ScheduleKind.entries.map { it to resources.getString(scheduleLabel(it)) },
-                        { vm.update(draft.copy(kind = it, endAt = if (it == ScheduleKind.RANGE) draft.endAt ?: draft.scheduledAt else null)) },
+                        { update(draft.copy(kind = it, endAt = if (it == ScheduleKind.RANGE) draft.endAt ?: draft.scheduledAt else null)) },
                         enabled = enabled, bordered = false, modifier = Modifier.testTag("reminder_schedule"))
                     RecordFormDivider()
                     RecordFormDateTime(stringResource(R.string.reminder_start), draft.scheduledAt, {
                         val date = Instant.ofEpochMilli(it).atZone(state.zone)
-                        vm.update(draft.copy(scheduledAt = it, timeMinutes = date.hour * 60 + date.minute))
+                        update(draft.copy(scheduledAt = it, timeMinutes = date.hour * 60 + date.minute))
                     }, enabled)
                     if (draft.kind == ScheduleKind.RANGE) {
                         RecordFormDivider()
-                        RecordFormDateTime(stringResource(R.string.reminder_end), draft.endAt, { vm.update(draft.copy(endAt = it)) }, enabled)
+                        RecordFormDateTime(stringResource(R.string.reminder_end), draft.endAt, { update(draft.copy(endAt = it)) }, enabled)
                         endError?.let { RecordFormHint(it) }
                     }
                     if (draft.kind == ScheduleKind.WEEKLY) {
                         RecordFormDivider()
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            (1..7).forEach { day -> FilterChip(day in draft.weekdays, { vm.update(draft.copy(weekdays = if (day in draft.weekdays) draft.weekdays - day else draft.weekdays + day)) },
+                            (1..7).forEach { day -> FilterChip(day in draft.weekdays, { update(draft.copy(weekdays = if (day in draft.weekdays) draft.weekdays - day else draft.weekdays + day)) },
                                 label = { Text(resources.getStringArray(R.array.reminder_weekday_names)[day - 1]) }, enabled = enabled) }
                         }
                         weekdayError?.let { RecordFormHint(it) }
@@ -89,11 +93,11 @@ import java.time.Instant
                     if (draft.kind in setOf(ScheduleKind.WEEKDAYS, ScheduleKind.WEEKLY, ScheduleKind.CONTINUOUS)) {
                         RecordFormDivider()
                         RecordFormText(stringResource(R.string.reminder_target_days), draft.targetDays,
-                            { vm.update(draft.copy(targetDays = it)) }, enabled = enabled, keyboard = KeyboardType.Number, error = targetError, tag = "reminder_target")
+                            { update(draft.copy(targetDays = it)) }, enabled = enabled, keyboard = KeyboardType.Number, error = targetError, tag = "reminder_target")
                     }
                     RecordFormDivider()
                     RecordFormText(stringResource(R.string.reminder_imported_days), draft.importedDays,
-                        { vm.update(draft.copy(importedDays = it)) }, enabled = enabled, keyboard = KeyboardType.Number, error = importedError, tag = "reminder_imported")
+                        { update(draft.copy(importedDays = it)) }, enabled = enabled, keyboard = KeyboardType.Number, error = importedError, tag = "reminder_imported")
                     RecordFormDivider()
                     RecordFormHint(stringResource(R.string.reminder_imported_hint))
                 }
@@ -102,15 +106,15 @@ import java.time.Instant
                 RecordFormSection(stringResource(R.string.reminder_notification_section)) {
                     RecordChoice(stringResource(R.string.reminder_lead), draft.lead,
                         leadMinutes.map { it to if (it == 0) resources.getString(R.string.reminder_no_lead) else resources.getString(R.string.reminder_lead_minutes, it) },
-                        { vm.update(draft.copy(lead = it)) }, enabled = enabled, bordered = false)
+                        { update(draft.copy(lead = it)) }, enabled = enabled, bordered = false)
                     RecordFormDivider()
-                    RecordSwitch(stringResource(R.string.reminder_enabled), draft.enabled, { vm.update(draft.copy(enabled = it)) },
+                    RecordSwitch(stringResource(R.string.reminder_enabled), draft.enabled, { update(draft.copy(enabled = it)) },
                         enabled = enabled, modifier = Modifier.padding(horizontal = RecoowLayout.rowHorizontal).testTag("reminder_enabled"))
                 }
             }
             item {
                 RecordFormSection(stringResource(R.string.reminder_note)) {
-                    RecordFormText(stringResource(R.string.reminder_note), draft.note, { vm.update(draft.copy(note = it)) },
+                    RecordFormText(stringResource(R.string.reminder_note), draft.note, { update(draft.copy(note = it)) },
                         enabled = enabled, placeholder = "", multiline = true)
                 }
             }
@@ -124,7 +128,7 @@ import java.time.Instant
                     ReminderImageEdit.ASSET -> MediaLocator(assetId = draft.imageAssetId)
                     ReminderImageEdit.KEEP -> if (draft.hasImage) MediaLocator(draft.imageAssetId, "reminders", draft.imageSourceId ?: draft.id) else null
                 }
-                PhotoInput(locator, { photo -> vm.update(draft.copy(imageEdit = when { photo == null -> ReminderImageEdit.CLEAR; photo.assetId != null -> ReminderImageEdit.ASSET; else -> ReminderImageEdit.FILE },
+                PhotoInput(locator, { photo -> update(draft.copy(imageEdit = when { photo == null -> ReminderImageEdit.CLEAR; photo.assetId != null -> ReminderImageEdit.ASSET; else -> ReminderImageEdit.FILE },
                     imageAssetId = photo?.assetId, imageFile = photo?.content?.file?.path, hasImage = photo != null)) }, vm.media, vm.processor, prefs, compact = true)
             } }
         }

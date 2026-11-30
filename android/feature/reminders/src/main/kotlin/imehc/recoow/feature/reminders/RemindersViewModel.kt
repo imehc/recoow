@@ -70,7 +70,14 @@ class RemindersViewModel @Inject constructor(private val repository: RemindersRe
             scheduledAt = clock, importedDays = "0", imageSourceId = r.id,
             endAt = r.endAt?.let { clock + (it - r.scheduledAt).coerceAtLeast(0) })
     }
-    fun update(value: ReminderDraft) { if (!state.value.busy) saved["reminderDraft"] = value }
+    fun update(value: ReminderDraft) {
+        // 页面销毁或退出时输入法会补发一次失焦提交；只接受仍存在且属于同一份草稿的写入，
+        // 否则会把重建后已恢复的内容或已关闭的草稿覆盖成旧值。
+        if (state.value.busy) return
+        val current = draft.value ?: return
+        if (current.id != value.id) return
+        saved["reminderDraft"] = value
+    }
     fun save() = action { val value = requireNotNull(draft.value); val id = repository.save(value); saved["reminderDraft"] = null; saved["reminderDetail"] = id; value.imageFile?.let { java.io.File(it).delete() } }
     fun act(r: Reminder, operation: ReminderAction, reason: String = "") = action {
         repository.act(r.id, operation, reason)
