@@ -17,7 +17,8 @@ runs:
         test -n "$openapi_version"
         tools_directory="$RUNNER_TEMP/recoow-contract-tools"
         mkdir -p "$tools_directory"
-        curl --fail --location --retry 3 "https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/$openapi_version/openapi-generator-cli-$openapi_version.jar" --output "$tools_directory/openapi-generator.jar"
+        # 三个 job 并行拉同一份 jar 时 Maven Central 会返回 429；默认重试窗口约 7 秒不够跨过限流。
+        curl --fail --location --retry 5 --retry-delay 10 --retry-max-time 180 "https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/$openapi_version/openapi-generator-cli-$openapi_version.jar" --output "$tools_directory/openapi-generator.jar"
         cat > "$tools_directory/openapi-generator" <<'EOF'
         #!/usr/bin/env bash
         exec java -jar "$(dirname -- "$0")/openapi-generator.jar" "$@"
