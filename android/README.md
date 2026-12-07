@@ -63,6 +63,8 @@ Feature 不互相依赖，不直接访问存储。Domain 不依赖 Android、Hil
 
 外观偏好由 DataStore 持有。Android 13+ 语言以系统 LocaleManager 为准；API 26–32 使用 DataStore 与 AppCompat。
 
+启动图标提供独立的 `monochrome` 图层；在支持的 Android 13+ 桌面开启「主题图标」后，由系统按壁纸与日间/夜间主题着色，独立于应用内外观偏好。彩色图标的 `night` 资源仅在桌面按夜间配置加载资源时生效，不能保证原生桌面自动切换彩色深色图标。深色素材复用 iOS 的 `AppIcon-Dark.png`；各图层保持相同的 1024 px 画布、684 px 图像和居中安全留白。更新品牌图标时须同步维护彩色前景、背景色与透明单色字形，单色图层不包含背景、光晕或投影。
+
 工具深链格式为 `recoow://tool/{id}`，标识以 `ToolRoute` 为准。通知记录入口为 `recoow://tool/reminders/{recordId}`。外部链接通过单次事件分发，返回栈以首页为根。
 
 账单、日记、饮食、物品、纪念日、抽选历史和轨迹也接受 `recoow://tool/{工具标识}/{recordId}` 详情链接。页面间通过应用导航层打开关联记录，Feature 之间不直接依赖。

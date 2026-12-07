@@ -2,4 +2,5 @@
     <background android:drawable="@color/recoow_icon_background" />
     <!-- 前景位图已包含自适应图层的溢出内边距。 -->
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

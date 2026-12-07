@@ -1,4 +1,5 @@
 <resources>
+    <color name="recoow_icon_background">#141827</color>
     <!-- 与 RecoowPalette.darkScheme() 的背景色一致。 -->
     <color name="recoow_launch_background">#111214</color>
 </resources>
