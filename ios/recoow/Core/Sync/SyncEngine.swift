@@ -5,9 +5,13 @@ import OSLog
 protocol SyncEngine: Sendable {
     func enqueueScan() async
     func cancelScan() async
+    func refreshCompatibilityIfPaused() async
 }
 
-extension SyncEngine { func cancelScan() async {} }
+extension SyncEngine {
+    func cancelScan() async {}
+    func refreshCompatibilityIfPaused() async {}
+}
 
 /// 当前阶段不发起网络请求，只验证 outbox 扫描闭环。
 final class NoopSyncEngine: SyncEngine {

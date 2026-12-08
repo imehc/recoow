@@ -90,6 +90,7 @@ nonisolated enum CloudAPIError: LocalizedError {
     case transport(String)
     case invalidResponse(String)
     case syncRejected(String)
+    case incompatible(String)
 
     var errorDescription: String? {
         switch self {
@@ -103,7 +104,7 @@ nonisolated enum CloudAPIError: LocalizedError {
             return AppLocalization.format("网络错误：%@", detail)
         case .invalidResponse(let detail):
             return AppLocalization.format("同步响应无效：%@", detail)
-        case .syncRejected(let detail):
+        case .syncRejected(let detail), .incompatible(let detail):
             return detail
         }
     }

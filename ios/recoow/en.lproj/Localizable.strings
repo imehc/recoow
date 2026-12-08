@@ -1318,3 +1318,5 @@
 "金额合计" = "Total amount";
 "扣减合计" = "Total deduction";
 "修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。" = "Editing the paid total switches to a whole-bill discount. Enter a unit price if the total cannot be divided exactly into cents.";
+"同步协议不兼容，请更新客户端或后端" = "The sync protocol is incompatible. Update the client or server.";
+"同步已暂停：%@。本机数据保留，更新后请重新开启同步。" = "Sync paused: %@. Local data is preserved. Turn sync back on after updating.";

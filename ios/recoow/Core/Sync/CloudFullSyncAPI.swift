@@ -14,18 +14,21 @@ nonisolated struct CloudCapabilities: Decodable, Sendable {
     let features: [String]
 
     func validate(accountID: String) throws {
-        guard protocolVersion == 2, accountId == accountID, !dataset.generation.isEmpty,
+        guard accountId == accountID, !dataset.generation.isEmpty,
               dataset.head >= dataset.minCursor, dataset.minCursor >= 0 else {
             throw CloudAPIError.syncRejected(AppLocalization.string("服务端协议或账号不匹配，请先升级后端"))
         }
+        guard protocolVersion == 2 else {
+            throw CloudAPIError.incompatible(AppLocalization.string("同步协议不兼容，请更新客户端或后端"))
+        }
         for (table, version) in SyncEntityCatalog.contracts {
             guard contracts[table] == version else {
-                throw CloudAPIError.syncRejected(AppLocalization.format("%@ 数据契约不匹配，请更新客户端或后端", table))
+                throw CloudAPIError.incompatible(AppLocalization.format("%@ 数据契约不匹配，请更新客户端或后端", table))
             }
         }
         guard Set(contracts.keys) == SyncEntityCatalog.tables,
               Set(["revision", "receipts", "bootstrap", "media", "unknown_fields", "projections"]).isSubset(of: Set(features)) else {
-            throw CloudAPIError.syncRejected(AppLocalization.string("全量实体或协议能力不匹配，已停止同步以保护数据"))
+            throw CloudAPIError.incompatible(AppLocalization.string("全量实体或协议能力不匹配，已停止同步以保护数据"))
         }
     }
 }

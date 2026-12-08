@@ -80,6 +80,7 @@ struct AppRoot: View {
         .task {
             await container.notificationScheduler.clearBadge()
             await container.locationTrackerViewModel.pauseInterruptedRecordingIfNeeded()
+            await container.syncEngine.refreshCompatibilityIfPaused()
             await container.syncEngine.enqueueScan()
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -88,6 +89,7 @@ struct AppRoot: View {
                 Task {
                     await container.notificationScheduler.clearBadge()
                     await container.locationTrackerViewModel.pauseInterruptedRecordingIfNeeded()
+                    await container.syncEngine.refreshCompatibilityIfPaused()
                     await container.syncEngine.enqueueScan()
                 }
             case .background:

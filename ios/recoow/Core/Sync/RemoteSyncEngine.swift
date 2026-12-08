@@ -10,8 +10,10 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
     private let config: RecoowSyncConfig
     private let api: RecoowAPIClient
     private let progress: SyncProgressStore
-    private let monitor = NWPathMonitor()
+    private let monitor: NWPathMonitor?
     private let gate = RunGate()
+    private let compatibilityGate = RunGate()
+    private var compatibilityRevision = UUID()
 
     private actor RunGate {
         private var running = false
@@ -75,36 +77,74 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
     }
 
     init(database: AppDatabase, config: RecoowSyncConfig, api: RecoowAPIClient,
-         scheduler: any AppNotificationScheduling, progress: SyncProgressStore) {
+         scheduler: any AppNotificationScheduling, progress: SyncProgressStore, monitor: NWPathMonitor? = NWPathMonitor()) {
         repository = FullSyncRepository(database: database)
         media = SyncMediaTransfer(database: database)
         notifications = SyncNotificationDelivery(database: database, scheduler: scheduler)
         self.config = config
         self.api = api
         self.progress = progress
-        monitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied, let self, self.config.isSyncEnabled else { return }
+        self.monitor = monitor
+        monitor?.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied, let self else { return }
             Task {
+                await self.refreshCompatibilityIfPaused()
+                guard self.config.isSyncEnabled else { return }
                 try? await self.repository.database.writer.write { db in
                     try db.execute(sql: "UPDATE sync_targets SET next_attempt_at = 0")
                 }
                 await self.enqueueScan()
             }
         }
-        monitor.start(queue: DispatchQueue(label: "recoow.sync.network"))
+        monitor?.start(queue: DispatchQueue(label: "recoow.sync.network"))
     }
 
-    deinit { monitor.cancel() }
+    deinit { monitor?.cancel() }
 
     func enqueueScan() async {
         await gate.start { [weak self] in await self?.synchronize() }
     }
 
-    func cancelScan() async { await gate.cancel() }
+    func cancelScan() async {
+        compatibilityRevision = UUID()
+        await compatibilityGate.cancel()
+        await gate.cancel()
+    }
+
+    func refreshCompatibilityIfPaused() async {
+        await compatibilityGate.start { [weak self] in
+            await self?.recheckCompatibility()
+            return nil
+        }
+    }
+
+    private func recheckCompatibility() async {
+        guard config.isConfigured, !config.isSyncEnabled, config.lastSyncState == "incompatible",
+              let accountID = config.accountID, let accessToken = repository.database.syncAccessToken else { return }
+        let connectionID = config.connectionID
+        let deviceToken = config.deviceToken
+        let revision = compatibilityRevision
+        let client = api.frozenSession()
+        do {
+            // 暂停期间只读能力接口，不注册设备、不建立同步目标，也不恢复自动同步。
+            let capabilities = try await client.capabilities()
+            try capabilities.validate(accountID: accountID)
+            try Task.checkCancellation()
+            guard config.isConfigured, !config.isSyncEnabled, config.lastSyncState == "incompatible",
+                  config.connectionID == connectionID, config.deviceToken == deviceToken, compatibilityRevision == revision,
+                  repository.database.syncAccessToken == accessToken else { return }
+            config.lastSyncState = "waiting"
+            config.lastSyncMessage = ""
+            if !progress.isRunning { progress.reset() }
+        } catch {
+            // 离线、无效响应或仍不兼容都不能证明已恢复，保留原有暂停原因。
+        }
+    }
 
     private func synchronize() async -> TimeInterval? {
         guard config.isConfigured, config.isSyncEnabled, let accountID = config.accountID,
               let accessToken = repository.database.syncAccessToken else { return nil }
+        compatibilityRevision = UUID()
         let database = repository.database
         let connectionID = config.connectionID
         let deviceToken = config.deviceToken
@@ -213,6 +253,14 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
         } catch {
             guard isCurrent() else {
                 progress.reset()
+                return nil
+            }
+            if case CloudAPIError.incompatible = error {
+                // 只有已成功获取能力响应并确认契约不兼容，才关闭同步；离线仍走普通重试。
+                config.lastSyncState = "incompatible"
+                config.lastSyncMessage = AppLocalization.format("同步已暂停：%@。本机数据保留，更新后请重新开启同步。", error.localizedDescription)
+                config.isSyncEnabled = false
+                progress.finish(success: false)
                 return nil
             }
             config.lastSyncMessage = AppLocalization.format("同步未完成：%@；数据保留，将自动重试", error.localizedDescription)
