@@ -6,7 +6,7 @@ class ContractViolation(message: String) : IllegalArgumentException(message)
 
 data class FieldContract(val name: String, val type: String, val required: Boolean, val nullable: Boolean,
     val binary: Boolean, val derived: Boolean, val default: JsonElement?, val enumValues: Set<String>, val jsonText: Boolean,
-    val labels: Map<String, String> = emptyMap())
+    val labels: Map<String, String> = emptyMap(), val minimum: Long? = null)
 data class Dependency(val field: String, val table: String)
 data class EntityContract(val table: String, val version: Int, val minimumVersion: Int,
     val fields: List<FieldContract>, val dependencies: List<Dependency>) {
@@ -43,6 +43,8 @@ data class EntityContract(val table: String, val version: Int, val minimumVersio
                 else -> false
             }
             if (!valid) throw ContractViolation("Invalid $table.${field.name}")
+            if (field.minimum != null && (primitive.longOrNull ?: Long.MIN_VALUE) < field.minimum)
+                throw ContractViolation("Invalid $table.${field.name}")
             if (field.jsonText) try { Json.parseToJsonElement(primitive.content) } catch (_: IllegalArgumentException) {
                 throw ContractViolation("Invalid JSON text $table.${field.name}")
             }
@@ -68,7 +70,8 @@ class ContractRegistry private constructor(val entities: Map<String, EntityContr
                             f.flag("required"), f.flag("nullable"), f.flag("binary"), f.flag("derived"), f["default"],
                             f["enumValues"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
                             f["format"]?.jsonPrimitive?.content == "json",
-                            f["labels"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty())
+                            f["labels"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+                            f["minimum"]?.jsonPrimitive?.longOrNull)
                     }, row.getValue("dependencies").jsonArray.map { dependency ->
                         val d = dependency.jsonObject
                         Dependency(d.getValue("field").jsonPrimitive.content, d.getValue("table").jsonPrimitive.content)

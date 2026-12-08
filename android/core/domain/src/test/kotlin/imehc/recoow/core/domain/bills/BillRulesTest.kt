@@ -15,19 +15,21 @@ class BillRulesTest {
         listOf("12.345" to 1235L, "0.005" to 1L, "¥1,000.01" to 100001L, ".5" to 50L,
             "92233720368547758.07" to Long.MAX_VALUE).forEach { (input, expected) -> assertEquals(expected, BillMoney.cents(input)) }
         listOf("", "-1", "NaN", "Infinity", "12xyz", "1.2.3", "92233720368547758.08").forEach { assertNull(it, BillMoney.cents(it)) }
-        for (rate in listOf("8.8", "88", "88%", "8.8折")) assertEquals(879L, BillMoney.final(999, BillMoney.rate(rate)!!))
+        for (rate in listOf("8.8", "8.8折")) assertEquals(879L, BillMoney.final(999, BillMoney.rate(rate)!!))
         assertEquals(0L, BillMoney.final(1, BillMoney.rate("9.9")!!))
-        assertNull(BillMoney.rate("101")); assertNull(BillMoney.rate("-1"))
+        for (rate in listOf("10", "10.00")) assertEquals(999L, BillMoney.final(999, BillMoney.rate(rate)!!))
+        assertEquals(0L, BillMoney.final(999, BillMoney.rate("0")!!))
+        for (rate in listOf("10.01", "88", "100", "101", "88%", "8.8%", "-1", "-0.1")) assertNull(rate, BillMoney.rate(rate))
     }
-    @Test fun changingOriginalPreservesDisplayedRateAndAllCompanionsStayConsistent() {
+    @Test fun changingOriginalPreservesDiscountAndAllCompanionsStayConsistent() {
         var state = AmountInput().edit(AmountField.ORIGINAL, "100", BillType.EXPENSE)
         state = state.edit(AmountField.FINAL, "90", BillType.EXPENSE)
         assertEquals(BillAmounts(10000, 1000, 9000), state.values(BillType.EXPENSE))
         state = state.edit(AmountField.ORIGINAL, "200", BillType.EXPENSE)
-        assertEquals(BillAmounts(20000, 2000, 18000), state.values(BillType.EXPENSE))
+        assertEquals(BillAmounts(20000, 1000, 19000), state.values(BillType.EXPENSE))
         state = state.edit(AmountField.DISCOUNT, "50", BillType.EXPENSE)
         assertEquals("7.5", state.rate)
-        state = state.edit(AmountField.RATE, "88", BillType.EXPENSE)
+        state = state.edit(AmountField.RATE, "8.8", BillType.EXPENSE)
         assertEquals(BillAmounts(20000, 2400, 17600), state.values(BillType.EXPENSE))
         assertNull(state.edit(AmountField.FINAL, "201", BillType.EXPENSE).values(BillType.EXPENSE))
         assertNull(state.edit(AmountField.DISCOUNT, "201", BillType.EXPENSE).values(BillType.EXPENSE))

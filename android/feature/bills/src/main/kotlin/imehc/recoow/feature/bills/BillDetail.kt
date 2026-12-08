@@ -103,6 +103,15 @@ import kotlinx.coroutines.flow.catch
             item(key = "details") {
                 val account = bill.accountId?.let { id -> state.accounts.firstOrNull { it.id == id } }
                 val details = listOfNotNull(
+                    stringResource(R.string.quantity) to bill.quantity.toString(),
+                    if (bill.type == BillType.EXPENSE) stringResource(R.string.pricing_mode) to stringResource(
+                        if (bill.pricingMode == BillPricingMode.TOTAL_DISCOUNT) R.string.total_discount else R.string.discounted_unit) else null,
+                    bill.originalUnitPrice?.takeIf { bill.quantity > 1 && bill.type == BillType.EXPENSE }?.let {
+                        stringResource(R.string.original_unit) to money(it, locale)
+                    },
+                    bill.unitPrice?.takeIf { bill.quantity > 1 && (bill.type != BillType.EXPENSE || bill.pricingMode == BillPricingMode.UNIT_PRICE) }?.let {
+                        stringResource(if (bill.type == BillType.EXPENSE) R.string.discounted_unit else R.string.unit_price) to money(it, locale)
+                    },
                     if (bill.type == BillType.EXPENSE) stringResource(R.string.original) to money(bill.amounts.original, locale) else null,
                     if (bill.type == BillType.EXPENSE) stringResource(R.string.discount) to money(bill.amounts.discount, locale) else null,
                     if (bill.type != BillType.STORED_VALUE_USE) {

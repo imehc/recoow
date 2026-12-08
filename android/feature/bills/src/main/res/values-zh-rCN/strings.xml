@@ -63,7 +63,8 @@
   <string name="amount">金额</string>
   <string name="deduction">扣减金额</string>
   <string name="discount">优惠金额</string>
-  <string name="rate">折扣（8.8 或 88）</string>
+  <string name="rate">折扣</string>
+  <string name="rate_invalid">请输入 0～10 之间的折扣。</string>
   <string name="amount_invalid">请输入有效金额；实付与优惠不能超过原价。</string>
   <string name="title">标题</string>
   <string name="category">分类</string>
@@ -132,4 +133,16 @@
   <string name="bill_amount_section">金额</string>
   <string name="bill_account_section">储值</string>
   <string name="bill_transport_section">行程</string>
+  <string name="quantity">数量</string>
+  <string name="quantity_invalid">请输入大于 0 的整数数量</string>
+  <string name="original_unit">原单价</string>
+  <string name="discounted_unit">优惠后单价</string>
+  <string name="unit_price">单价</string>
+  <string name="unit_discount">每件优惠</string>
+  <string name="original_total">原价合计</string>
+  <string name="final_total">实付合计</string>
+  <string name="pricing_mode">优惠方式</string>
+  <string name="total_discount">整单优惠</string>
+  <string name="amount_total">金额合计</string>
+  <string name="total_adjustment_hint">修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。</string>
 </resources>

@@ -119,7 +119,7 @@ fun RecordFormDivider() {
 
 /**
  * 行式输入：标签在左、输入右对齐，回车即完成，不再给每个字段配一个描边输入框。
- * 字体缩放 ≥1.5 时改为上下排布，避免标签把输入挤没。
+ * 字体缩放 ≥1.5 或并排窄栏指定 stackedLabel 时改为上下排布，避免标签把输入挤没。
  */
 @Composable
 fun RecordFormText(
@@ -135,6 +135,7 @@ fun RecordFormText(
     tag: String = "",
     showLabel: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    stackedLabel: Boolean = false,
 ) {
     val large = LocalDensity.current.fontScale >= 1.5f
     val labelColor = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -169,7 +170,7 @@ fun RecordFormText(
         )
     }
     Column(modifier.fillMaxWidth().padding(horizontal = RecoowLayout.rowHorizontal, vertical = 8.dp)) {
-        if (large || multiline || !showLabel) {
+        if (large || multiline || !showLabel || stackedLabel) {
             if (showLabel) Text(label, style = MaterialTheme.typography.bodyMedium, color = labelColor)
             field(Modifier.fillMaxWidth().padding(top = if (showLabel) 2.dp else 0.dp).heightIn(min = 28.dp))
         } else {

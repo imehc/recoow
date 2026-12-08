@@ -39,12 +39,16 @@ class RoomBillsRepository(private val host: DatabaseHost, private val deviceId: 
         }
         if (draft.imageEdit == BillImageEdit.ASSET) require(imageId != null)
         imageId?.let { require(row(db, "media_assets", it)?.fields()?.live == true) { "Missing image asset" } }
-        val record = BillRecord(draft.id, "", draft.title.trim(), requireNotNull(draft.amounts.values(draft.type)),
+        val record = BillRecord(draft.id, "", draft.title.trim(), requireNotNull(draft.values()),
             draft.type, draft.category, draft.payment, draft.occurredAt, draft.note.trimmed(),
             draft.start.trimmed().takeIf { draft.isTransport }, draft.end.trimmed().takeIf { draft.isTransport },
             draft.lines.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n").trimmed().takeIf { draft.isTransport },
             draft.utilityNumber.trimmed().takeIf { draft.isUtility }, previous?.settlement ?: Settlement.ACTIVE,
-            draft.validUntil.takeIf { draft.isGroupBuy }, previous?.redeemedAt, previous?.refundReason, account, imageId)
+            draft.validUntil.takeIf { draft.isGroupBuy }, previous?.redeemedAt, previous?.refundReason, account, imageId,
+            quantity = requireNotNull(draft.count),
+            originalUnitPrice = draft.savedOriginalUnit,
+            unitPrice = if (draft.keepsSourcePricing) draft.sourcePricing!!.unitPrice else if (draft.type != BillType.EXPENSE || draft.pricingMode == BillPricingMode.UNIT_PRICE) BillMoney.cents(draft.amounts.final) else null,
+            pricingMode = draft.pricingMode)
         val binary = when (draft.imageEdit) {
             BillImageEdit.CLEAR, BillImageEdit.ASSET -> mapOf("image_data" to null)
             BillImageEdit.FILE -> {
@@ -100,6 +104,10 @@ class RoomBillsRepository(private val host: DatabaseHost, private val deviceId: 
         record.accountId?.let { add(deltas, it, record.balanceDelta(timestamp)) }
         for ((id, amount) in deltas) if (row(db, "stored_value_accounts", id)?.fields()?.live == true) add(effects, id, amount)
         val fields = buildJsonObject {
+            put("quantity", record.quantity)
+            put("pricing_mode", record.pricingMode.wire)
+            put("original_unit_price_cents", record.originalUnitPrice?.let(::JsonPrimitive) ?: JsonNull)
+            put("unit_price_cents", record.unitPrice?.let(::JsonPrimitive) ?: JsonNull)
             put("title", record.title); put("original_amount_cents", record.amounts.original)
             put("discount_amount_cents", record.amounts.discount); put("final_amount_cents", record.amounts.final)
             put("transaction_type", record.type.wire); put("category", record.category); put("payment_method", record.payment.wire)
@@ -156,7 +164,9 @@ class RoomBillsRepository(private val host: DatabaseHost, private val deviceId: 
             f.text("utility_account_number"), Settlement.entries.firstOrNull { it.wire == f.text("settlement_status") } ?: Settlement.ACTIVE,
             f.long("group_buy_valid_until"), f.long("redeemed_at"), f.text("refund_reason"), f.text("stored_value_account_id"), f.text("image_asset_id"),
             inline || f.text("image_asset_id") != null || f["_media"]?.jsonObject?.get("image_data")?.let { it != JsonNull } == true,
-            f.text("stored_value_effects")?.let { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.long } }.orEmpty(), !f.live)
+            f.text("stored_value_effects")?.let { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.long } }.orEmpty(), !f.live,
+            f.long("quantity") ?: 1, f.long("original_unit_price_cents"), f.long("unit_price_cents"),
+            BillPricingMode.entries.firstOrNull { it.wire == f.text("pricing_mode") } ?: BillPricingMode.TOTAL_DISCOUNT)
     }
     private val JsonObject.live get() = this["deleted_at"] == JsonNull
     private fun JsonObject.text(name: String) = this[name]?.jsonPrimitive?.contentOrNull

@@ -87,6 +87,31 @@ class BackupRepositoryTest {
     private suspend fun count(table: String) = host.access { db -> db.openHelper.writableDatabase.query("SELECT count(*) FROM \"$table\"").use { it.moveToFirst(); it.getInt(0) } }
     private suspend fun preview(file: File) = data.preview { file.inputStream() }
 
+    @Test fun importsEarlyQuantityBackupAndCurrentIosSchemaWithoutChangingBillTotals() = runBlocking {
+        seed()
+        records.save(listOf(RecordChange("bills", "bills", """{"quantity":3,"original_unit_price_cents":2000,"original_amount_cents":6000,"discount_amount_cents":1100,"final_amount_cents":4900}""", 1_798_000_000_001L, "source-device")))
+        for (schema in listOf(38, 39)) {
+            val exported = backup()
+            SQLiteDatabase.openDatabase(exported.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                if (schema == 38) db.execSQL("ALTER TABLE bills DROP COLUMN pricing_mode")
+                val raw = db.rawQuery("SELECT value FROM _recoow_backup_metadata WHERE key='metadata'", null).use {
+                    it.moveToFirst(); Json.parseToJsonElement(it.getString(0)).jsonObject
+                }
+                val metadata = JsonObject(raw + ("databaseSchemaVersion" to JsonPrimitive(schema)))
+                db.execSQL("UPDATE _recoow_backup_metadata SET value=? WHERE key='metadata'", arrayOf(metadata.toString()))
+            }
+            val prepared = preview(exported)
+            assertEquals(schema, prepared.preview.databaseSchemaVersion)
+            assertEquals(21, data.import(prepared, ImportMode.REPLACE_ALL, emptySet()))
+            val bill = Json.parseToJsonElement(records.find("bills", "bills")!!.snapshotJson).jsonObject
+            assertEquals(3, bill.getValue("quantity").jsonPrimitive.int)
+            assertEquals("totalDiscount", bill.getValue("pricing_mode").jsonPrimitive.content)
+            assertEquals(6000L, bill.getValue("original_amount_cents").jsonPrimitive.long)
+            assertEquals(4900L, bill.getValue("final_amount_cents").jsonPrimitive.long)
+            data.discard(prepared)
+        }
+    }
+
     @Test fun allEntitiesMediaPreferencesAndIntegersRoundTripWithoutChangingOnlineBlobs() = runBlocking {
         seed()
         val exported = backup()
@@ -95,7 +120,7 @@ class BackupRepositoryTest {
         val token = host.sessionToken()
         val prepared = preview(exported)
         assertEquals(21, prepared.preview.tableCounts.size)
-        assertEquals(37, prepared.preview.databaseSchemaVersion)
+        assertEquals(38, prepared.preview.databaseSchemaVersion)
         assertEquals("android", prepared.preview.sourcePlatform)
         records.save(listOf(RecordChange("diary_entries", "diary_entries", "{\"content\":\"changed locally\"}", 1_798_000_000_001L, "local-device")))
         assertEquals(21, data.import(prepared, ImportMode.REPLACE_ALL, emptySet()))

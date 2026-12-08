@@ -64,7 +64,7 @@ class RoomDataManagement @Inject constructor(@param:ApplicationContext private v
                 val preferenceSnapshot = portable.capture()
                 val cancellation = currentCoroutineContext()
                 SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { output ->
-                    context.assets.open("ios-backup-schema-v37.sql").bufferedReader().use { reader ->
+                    context.assets.open("ios-backup-schema-v38.sql").bufferedReader().use { reader ->
                         reader.readText().lineSequence().filterNot { it.trimStart().startsWith("--") }.joinToString("\n")
                             .split(';').filter { it.isNotBlank() }.forEach(output::execSQL)
                     }
@@ -114,7 +114,7 @@ class RoomDataManagement @Inject constructor(@param:ApplicationContext private v
             } }
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             @Suppress("DEPRECATION") val build = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-            val metadata = JSONObject().put("formatVersion", 1).put("databaseSchemaVersion", 37)
+            val metadata = JSONObject().put("formatVersion", 1).put("databaseSchemaVersion", 38)
                 .put("sourcePlatform", "android").put("sourceSchemaVersion", DatabaseHost.VERSION)
                 .put("appVersion", info.versionName ?: "unknown").put("appBuild", build.toString())
                 .put("exportedAt", Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()).put("sourceDeviceID", identity.id).put("preferences", preferenceSnapshot)
@@ -162,7 +162,9 @@ class RoomDataManagement @Inject constructor(@param:ApplicationContext private v
             }
             for (contract in contracts.values) {
                 val available = columns(source, contract.table)
-                require(contract.fields.filter { it.required && !it.binary && !it.derived }.all { it.name in available }) { "Missing ${contract.table} columns" }
+                require(contract.fields.filter { it.required && !it.binary && !it.derived &&
+                    !(contract.table == "bills" && (it.name == "quantity" && preview.databaseSchemaVersion < 38 ||
+                        it.name == "pricing_mode" && preview.databaseSchemaVersion < 39)) }.all { it.name in available }) { "Missing ${contract.table} columns" }
                 for (field in contract.fields.filter { it.binary && it.name in available }) source.rawQuery(
                     "SELECT 1 FROM \"${contract.table}\" WHERE length(\"${field.name}\") > $MAX_MEDIA LIMIT 1", null).use { require(!it.moveToFirst()) { "Oversized media" } }
             }

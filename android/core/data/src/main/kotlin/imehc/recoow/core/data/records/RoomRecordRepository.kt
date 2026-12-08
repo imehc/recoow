@@ -35,7 +35,9 @@ class RoomRecordRepository(private val host: DatabaseHost, private val zone: () 
         for (change in changes) {
             require(change.id.isNotBlank() && change.deviceId.isNotBlank() && change.updatedAtMillis > 0)
             val contract = EntityContracts.registry.entity(change.table)
-            val previous = dao.snapshot(change.table, change.id)?.json?.let { Json.parseToJsonElement(it).jsonObject }
+            val previous = dao.snapshot(change.table, change.id)?.let {
+                contract.normalize(Json.parseToJsonElement(it.json).jsonObject, it.dataVersion)
+            }
             val patch = Json.parseToJsonElement(change.fieldsJson).jsonObject
             val allowed = contract.fields.filter { !it.derived && !it.binary && it.name !in SYSTEM_FIELDS }.map { it.name }.toSet()
             if (!allowed.containsAll(patch.keys)) throw ContractViolation("Invalid local fields in ${change.table}")

@@ -27,6 +27,9 @@ INDEXES = {
 LOCAL = ["EntitySnapshot", "LocalChange", "SyncTarget", "SyncOutbox", "SyncRow", "SyncInbox",
          "SyncReceivedPage", "SyncConflict", "SyncMediaJob", "NotificationJob", "DatasetState", "RecordOrigin"]
 
+# 物理默认值随迁移引入，不追溯修改旧列的默认约束。
+COLUMN_DEFAULTS = {("bills", "quantity"): "1", ("bills", "pricing_mode"): "'totalDiscount'"}
+
 
 def quoted(value):
     return json.dumps(value, ensure_ascii=False).replace("$", "\\$")
@@ -64,6 +67,8 @@ def generate():
             kind = {"text": "String", "int": "Long", "real": "Double", "bool": "Boolean", "blob": "ByteArray"}[field["type"]]
             suffix = "?" if field.get("nullable") else ""
             default = ", defaultValue = \"0\"" if field.get("derived") and kind == "Long" else ""
+            if (table, field["name"]) in COLUMN_DEFAULTS:
+                default = ", defaultValue = " + quoted(COLUMN_DEFAULTS[(table, field["name"])])
             annotation = "@PrimaryKey " if field["name"] == "id" else ""
             lines.append(f'    {annotation}@ColumnInfo(name = {quoted(field["name"])}{default}) val {camel(field["name"])}: {kind}{suffix},')
         lines += ["    @ColumnInfo(name = \"sync_status\", defaultValue = \"0\") val syncStatus: Long = 0,", ")", ""]

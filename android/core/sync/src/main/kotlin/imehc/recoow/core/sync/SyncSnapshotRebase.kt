@@ -17,7 +17,8 @@ internal object SyncSnapshotRebase {
         else -> first == second
     }
     private fun storageFields(table: String) = if (table == "media_assets") setOf("storage_key", "storage_backend") else emptySet()
-    private val settlement = setOf("original_amount_cents", "discount_amount_cents", "final_amount_cents",
+    private val settlement = setOf("quantity", "pricing_mode", "original_unit_price_cents", "unit_price_cents",
+        "original_amount_cents", "discount_amount_cents", "final_amount_cents",
         "transaction_type", "category", "payment_method", "stored_value_account_id", "settlement_status",
         "group_buy_valid_until", "redeemed_at", "refund_reason")
 

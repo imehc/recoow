@@ -20,6 +20,8 @@ class ContractTest {
         assertEquals(9_007_199_254_740_993L, result.getValue("original_amount_cents").jsonPrimitive.long)
         assertEquals(0L, result.getValue("discount_amount_cents").jsonPrimitive.long)
         assertEquals("active", result.getValue("settlement_status").jsonPrimitive.content)
+        assertEquals(1L, result.getValue("quantity").jsonPrimitive.long)
+        assertEquals("totalDiscount", result.getValue("pricing_mode").jsonPrimitive.content)
         assertEquals(base["future"], result["future"])
         assertFalse(result.containsKey("note"))
         assertEquals(JsonNull, result["deleted_at"])
@@ -28,11 +30,11 @@ class ContractTest {
     @Test fun invalidNumbersEnumsAndVersionWindowsAreRejected() {
         for ((field, value) in listOf("original_amount_cents" to JsonPrimitive("1"),
             "original_amount_cents" to Json.parseToJsonElement("9223372036854775808"),
-            "original_amount_cents" to JsonPrimitive(1.0), "payment_method" to JsonPrimitive("new-kind"))) {
+            "original_amount_cents" to JsonPrimitive(1.0), "pricing_mode" to JsonPrimitive("invalid"), "quantity" to JsonPrimitive(0), "payment_method" to JsonPrimitive("new-kind"))) {
             try { bill.normalize(JsonObject(base + (field to value)), 1); fail("Accepted $field=$value") } catch (_: ContractViolation) { }
         }
         try { bill.normalize(base, 99); fail() } catch (_: ContractViolation) { }
         try { EntityContracts.registry.entity("reminders").normalize(JsonObject(emptyMap()), 1); fail() } catch (_: ContractViolation) { }
-        try { bill.normalize(base, 3); fail("Current version must supply required fields") } catch (_: ContractViolation) { }
+        try { bill.normalize(base, bill.version); fail("Current version must supply required fields") } catch (_: ContractViolation) { }
     }
 }
