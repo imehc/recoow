@@ -162,6 +162,10 @@ nonisolated final class FullSyncRepository: @unchecked Sendable {
                     try db.execute(sql: "UPDATE sync_outbox SET payload_json = ?, capture_pending = 0 WHERE id = ?", arguments: [json, outboxID])
                 }
                 var object = try Self.object(json)
+                if table == "bills", object["quantity"] == nil || object["pricing_mode"] == nil {
+                    // 旧版待发送快照没有数量或优惠方式；只补默认值，保持合计及已冻结请求不变。
+                    object = try entity.upgrade(object, from: 3)
+                }
                 if let shadow = try Self.shadow(db: db, scope: scope, table: table, id: entityID), let snapshot = shadow.snapshot {
                     let fields = Set(entity.fields.map(\.name))
                     for (key, value) in snapshot where !fields.contains(key) && object[key] == nil {

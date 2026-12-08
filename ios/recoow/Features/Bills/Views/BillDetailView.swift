@@ -63,6 +63,18 @@ struct BillDetailView: View {
             }
 
             Section("金额") {
+                LabeledContent("数量", value: String(bill.quantity))
+                if bill.billType == .expense {
+                    LabeledContent("优惠方式", value: AppLocalization.string(bill.pricingMode == BillPricingMode.unitPrice.rawValue ? "优惠后单价" : "整单优惠"))
+                }
+                if bill.quantity > 1 {
+                    if let original = bill.originalUnitPriceCents, bill.billType == .expense {
+                        LabeledContent("原单价", value: AppFormatters.money(cents: original))
+                    }
+                    if let unit = bill.unitPriceCents, bill.billType != .expense || bill.pricingMode == BillPricingMode.unitPrice.rawValue {
+                        LabeledContent(bill.billType == .expense ? "优惠后单价" : "单价", value: AppFormatters.money(cents: unit))
+                    }
+                }
                 if bill.billType == .expense {
                     LabeledContent("原价", value: AppFormatters.money(cents: bill.originalAmountCents))
                     LabeledContent("优惠", value: AppFormatters.money(cents: bill.discountAmountCents))

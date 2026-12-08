@@ -339,6 +339,7 @@
 "请输入优惠" = "Enter discount";
 "优惠金额" = "Discount Amount";
 "折扣" = "Discount";
+"请输入 0～10 之间的折扣。" = "Enter a discount rate from 0 to 10.";
 "折" = "off";
 "请输入实付金额" = "Enter paid amount";
 "请输入金额" = "Enter amount";
@@ -1301,3 +1302,19 @@
 "Web 访问" = "Web access";
 "允许编辑" = "Allow editing";
 "开启后可在网页编辑账单、日记、物品和标签；关闭时仅可查看。更改后刷新网页生效，关闭后立即禁止写入。" = "Enable to edit bills, diaries, items, and tags on Web. When off, Web is view-only. Refresh the page to apply changes. Turning it off immediately blocks writes.";
+
+"数量" = "Quantity";
+"请输入大于 0 的整数数量" = "Enter a whole number greater than 0";
+"原单价" = "Original unit price";
+"优惠后单价" = "Discounted unit price";
+"单价" = "Unit price";
+"每件优惠" = "Discount per unit";
+"原价合计" = "Original total";
+"实付合计" = "Paid total";
+"实付合计可按满减等调整；修改数量或单价后重新计算。" = "Adjust the paid total for coupons. Changing quantity or unit prices recalculates it.";
+"请检查金额，实付合计不能超过原价合计，数量与单价乘积不能超出范围。" = "Check the amounts. Paid total must not exceed original total, and quantity times unit price must fit the supported range.";
+"优惠方式" = "Discount method";
+"整单优惠" = "Whole-bill discount";
+"金额合计" = "Total amount";
+"扣减合计" = "Total deduction";
+"修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。" = "Editing the paid total switches to a whole-bill discount. Enter a unit price if the total cannot be divided exactly into cents.";

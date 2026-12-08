@@ -8,6 +8,9 @@ struct BillFormView: View {
     @State private var discountAmountText: String
     @State private var discountRateText: String
     @State private var finalAmountText: String
+    @State private var quantityText: String
+    @State private var pricingMode: BillPricingMode
+    @State private var pricingChanged = false
     @State private var billType: BillType
     @State private var category: BillCategory
     @State private var incomeCategory: BillIncomeCategory
@@ -32,17 +35,21 @@ struct BillFormView: View {
 
     let bill: BillRecord?
     let viewModel: BillsViewModel
+    private let initialPricing: BillRecord?
 
     init(bill: BillRecord?, viewModel: BillsViewModel, prefillBill: BillRecord? = nil) {
         self.bill = bill
         self.viewModel = viewModel
 
         let initialBill = bill ?? prefillBill
+        initialPricing = initialBill
         _title = State(initialValue: initialBill?.title ?? "")
-        _originalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: $0.originalAmountCents) } ?? "")
+        _originalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: $0.originalUnitPriceCents ?? $0.originalAmountCents / max(1, $0.quantity)) } ?? "")
         _discountAmountText = State(initialValue: Self.discountAmountInput(for: initialBill))
         _discountRateText = State(initialValue: Self.discountRateInput(for: initialBill))
-        _finalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: $0.finalAmountCents) } ?? "")
+        _finalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: Self.initialFinal($0)) } ?? "")
+        _quantityText = State(initialValue: String(initialBill?.quantity ?? 1))
+        _pricingMode = State(initialValue: initialBill.flatMap { BillPricingMode(rawValue: $0.pricingMode) } ?? .totalDiscount)
         _billType = State(initialValue: initialBill?.billType ?? .expense)
         _category = State(initialValue: initialBill?.billCategory ?? .dining)
         _incomeCategory = State(initialValue: initialBill?.billIncomeCategory ?? .salary)
@@ -88,21 +95,77 @@ struct BillFormView: View {
 
             Section("金额") {
                 if billType == .expense {
-                    LabeledContent("原价") {
+                    Picker("优惠方式", selection: Binding(get: { pricingMode }, set: changePricingMode)) {
+                        Text("整单优惠").tag(BillPricingMode.totalDiscount)
+                        Text("优惠后单价").tag(BillPricingMode.unitPrice)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("bill_pricing_mode")
+                }
+
+                LabeledContent("数量") {
+                    TextField("数量", text: $quantityText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .focused($focusedField, equals: "quantity")
+                        .accessibilityIdentifier("bill_quantity")
+                }
+                if quantity == nil {
+                    FormFeedbackView(message: AppLocalization.string("请输入大于 0 的整数数量"), systemImage: "exclamationmark.circle", color: AppPalette.red)
+                }
+                if billType == .expense {
+                    LabeledContent(isMultiple ? "原单价" : "原价") {
                         TextField("请输入原价", text: $originalAmountText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: "originalAmount")
                     }
-
                     discountInputRow
+                    if amountCompanionField == "discountRate", !discountRateText.isEmpty, discountRateFraction == nil {
+                        FormFeedbackView(message: AppLocalization.string("请输入 0～10 之间的折扣。"),
+                                         systemImage: "exclamationmark.circle", color: AppPalette.red)
+                    }
                 }
 
-                LabeledContent(amountInputTitle) {
-                    TextField(amountInputPlaceholder, text: $finalAmountText)
+                if billType != .expense || pricingMode == .unitPrice {
+                    LabeledContent(amountInputTitle) {
+                        TextField(amountInputPlaceholder, text: $finalAmountText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: "finalAmount")
+                    }
+                }
+                if isMultiple, billType == .expense, let original = originalTotalCents {
+                    LabeledContent("原价合计", value: AppFormatters.money(cents: original))
+                }
+                if billType == .expense {
+                    LabeledContent(isMultiple ? "实付合计" : "实付") {
+                        TextField("实付合计", text: Binding(
+                            get: { pricingMode == .totalDiscount ? finalAmountText : normalizedAmountValues.map { AppFormatters.amountInput(cents: $0.final) } ?? "" },
+                            set: { text in
+                                pricingChanged = true
+                                pricingMode = .totalDiscount
+                                finalAmountText = text
+                                amountCompanionField = "finalAmount"
+                                syncAmountsFromFinalAmount()
+                            }
+                        ))
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
-                        .focused($focusedField, equals: "finalAmount")
+                        .focused($focusedField, equals: "finalTotal")
+                        .accessibilityIdentifier("bill_final_total")
+                    }
+                    if pricingMode == .unitPrice {
+                        BillPricingHint(message: AppLocalization.string("修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if isMultiple, billType != .expense, let total = normalizedAmountValues?.final {
+                    LabeledContent(billType == .income ? "金额合计" : "扣减合计", value: AppFormatters.money(cents: total))
+                }
+                if normalizedAmountValues == nil, quantity != nil, !finalAmountText.isEmpty {
+                    Text("请检查金额，实付合计不能超过原价合计，数量与单价乘积不能超出范围。")
+                        .font(.footnote)
+                        .foregroundStyle(AppPalette.red)
                 }
             }
 
@@ -288,8 +351,22 @@ struct BillFormView: View {
         .onChange(of: finalAmountText) {
             handleFinalAmountChange()
         }
-        .onChange(of: billType) {
+        .onChange(of: billType) { oldType, _ in
+            let total = finalAmountCents.flatMap { amount in
+                oldType == .expense && pricingMode == .totalDiscount ? amount : quantity.flatMap { BillPricing.total(unit: amount, quantity: $0) }
+            }
+            let unit = total.flatMap { total in quantity.flatMap { BillPricing.exactUnit(total: total, quantity: $0) } }
+            pricingChanged = true
+            pricingMode = .totalDiscount
+            originalAmountText = unit.map { AppFormatters.amountInput(cents: $0) } ?? ""
+            finalAmountText = (billType == .expense ? total : unit).map { AppFormatters.amountInput(cents: $0) } ?? ""
+            discountAmountText = ""
+            discountRateText = ""
             handleBillTypeChange()
+        }
+        .onChange(of: quantityText) {
+            pricingChanged = true
+            syncAmountsFromOriginalAmount()
         }
         .onChange(of: isStoredValueRecharge) {
             if isStoredValueRecharge == false, billType == .expense {
@@ -374,7 +451,9 @@ struct BillFormView: View {
     }
 
     private var amountInputTitle: String {
-        switch billType {
+        if billType == .expense && pricingMode == .unitPrice { return "优惠后单价" }
+        if isMultiple { return billType == .expense ? "实付合计" : "单价" }
+        return switch billType {
         case .expense:
             "实付"
         case .income:
@@ -419,7 +498,7 @@ struct BillFormView: View {
     }
 
     private var discountInputRow: some View {
-        LabeledContent("优惠") {
+        LabeledContent(pricingMode == .unitPrice ? "每件优惠" : "整单优惠") {
             HStack(spacing: 8) {
                 TextField("优惠金额", text: $discountAmountText)
                     .keyboardType(.decimalPad)
@@ -444,8 +523,22 @@ struct BillFormView: View {
         }
     }
 
+    private var originalUnitCents: Int64? { AppFormatters.cents(from: originalAmountText) }
+
+    private var keepsOriginalPricing: Bool {
+        guard let initialPricing, quantity == initialPricing.quantity, billType == initialPricing.billType else { return false }
+        if billType != .expense { return finalAmountCents == Self.initialFinal(initialPricing) }
+        return originalUnitCents == (initialPricing.originalUnitPriceCents ?? initialPricing.originalAmountCents / max(1, initialPricing.quantity))
+    }
+
+    private var originalTotalCents: Int64? {
+        if keepsOriginalPricing, let initialPricing { return initialPricing.originalAmountCents }
+        guard let originalUnitCents, let quantity else { return nil }
+        return BillPricing.total(unit: originalUnitCents, quantity: quantity)
+    }
+
     private var originalAmountCents: Int64? {
-        AppFormatters.cents(from: originalAmountText)
+        pricingMode == .totalDiscount ? originalTotalCents : originalUnitCents
     }
 
     private var discountAmountCents: Int64? {
@@ -461,10 +554,39 @@ struct BillFormView: View {
     }
 
     private var discountRateFraction: Decimal? {
-        Self.discountRateFraction(from: discountRateText)
+        BillPricing.discountRateFraction(discountRateText)
     }
 
+    private var quantity: Int64? { BillPricing.quantity(quantityText) }
+    private var isMultiple: Bool { (quantity ?? 1) > 1 }
+
     private var normalizedAmountValues: (original: Int64, discount: Int64, final: Int64)? {
+        // 仅改文字时保留旧快照精确合计，不用反除出的单价重写金额。
+        if !pricingChanged, let initialPricing, quantity != nil {
+            return (initialPricing.originalAmountCents, initialPricing.discountAmountCents, initialPricing.finalAmountCents)
+        }
+        guard let quantity, let values = normalizedUnitValues else { return nil }
+        if billType == .expense && pricingMode == .totalDiscount { return values }
+        guard let final = BillPricing.total(unit: values.final, quantity: quantity) else { return nil }
+        if billType != .expense { return (final, 0, final) }
+        guard let original = originalTotalCents, final <= original else { return nil }
+        return (original, original - final, final)
+    }
+
+    private func changePricingMode(_ mode: BillPricingMode) {
+        guard mode != pricingMode else { return }
+        let total = normalizedAmountValues?.final
+        pricingChanged = true
+        pricingMode = mode
+        let value = total.flatMap { total in
+            mode == .totalDiscount ? total : quantity.flatMap { BillPricing.exactUnit(total: total, quantity: $0) }
+        }
+        finalAmountText = value.map { AppFormatters.amountInput(cents: $0) } ?? ""
+        amountCompanionField = "finalAmount"
+        syncAmountsFromFinalAmount()
+    }
+
+    private var normalizedUnitValues: (original: Int64, discount: Int64, final: Int64)? {
         switch billType {
         case .expense:
             return normalizedExpenseAmountValues
@@ -482,35 +604,10 @@ struct BillFormView: View {
             return nil
         }
 
-        switch focusedField {
-        case "discountAmount":
-            return expenseAmountValuesFromDiscountAmount(originalCents: originalAmountCents)
-        case "discountRate":
-            return expenseAmountValuesFromDiscountRate(originalCents: originalAmountCents)
-        case "originalAmount":
-            return expenseAmountValuesFromOriginalAmount(originalCents: originalAmountCents)
-        default:
-            return expenseAmountValuesFromFinalAmount(originalCents: originalAmountCents)
-                ?? expenseAmountValuesFromDiscountAmount(originalCents: originalAmountCents)
-                ?? expenseAmountValuesFromDiscountRate(originalCents: originalAmountCents)
-        }
-    }
-
-    private func expenseAmountValuesFromOriginalAmount(originalCents: Int64) -> (original: Int64, discount: Int64, final: Int64)? {
-        // 修改原价时保持折扣（折扣率）不变，联动实付与优惠金额。
-        if discountRateFraction != nil {
-            return expenseAmountValuesFromDiscountRate(originalCents: originalCents)
-        }
-
         switch amountCompanionField {
-        case "discountAmount":
-            return expenseAmountValuesFromDiscountAmount(originalCents: originalCents)
-        case "finalAmount":
-            return expenseAmountValuesFromFinalAmount(originalCents: originalCents)
-        default:
-            return expenseAmountValuesFromFinalAmount(originalCents: originalCents)
-                ?? expenseAmountValuesFromDiscountAmount(originalCents: originalCents)
-                ?? expenseAmountValuesFromDiscountRate(originalCents: originalCents)
+        case "discountAmount": return expenseAmountValuesFromDiscountAmount(originalCents: originalAmountCents)
+        case "discountRate": return expenseAmountValuesFromDiscountRate(originalCents: originalAmountCents)
+        default: return expenseAmountValuesFromFinalAmount(originalCents: originalAmountCents)
         }
     }
 
@@ -566,6 +663,7 @@ struct BillFormView: View {
 
     private func handleOriginalAmountChange() {
         guard focusedField == "originalAmount" else { return }
+        pricingChanged = true
         guard beginAmountFieldUpdateIfNeeded() else { return }
         defer { isUpdatingAmountFields = false }
         syncAmountsFromOriginalAmount()
@@ -573,6 +671,7 @@ struct BillFormView: View {
 
     private func handleDiscountAmountChange() {
         guard focusedField == "discountAmount" else { return }
+        pricingChanged = true
         guard beginAmountFieldUpdateIfNeeded() else { return }
         defer { isUpdatingAmountFields = false }
         amountCompanionField = "discountAmount"
@@ -581,6 +680,7 @@ struct BillFormView: View {
 
     private func handleDiscountRateChange() {
         guard focusedField == "discountRate" else { return }
+        pricingChanged = true
         guard beginAmountFieldUpdateIfNeeded() else { return }
         defer { isUpdatingAmountFields = false }
         amountCompanionField = "discountRate"
@@ -589,6 +689,7 @@ struct BillFormView: View {
 
     private func handleFinalAmountChange() {
         guard focusedField == "finalAmount" else { return }
+        pricingChanged = true
         guard beginAmountFieldUpdateIfNeeded() else { return }
         defer { isUpdatingAmountFields = false }
         amountCompanionField = "finalAmount"
@@ -603,7 +704,8 @@ struct BillFormView: View {
             }
             guard beginAmountFieldUpdateIfNeeded() else { return }
             defer { isUpdatingAmountFields = false }
-            syncAmountsFromOriginalAmount()
+            amountCompanionField = "finalAmount"
+            syncAmountsFromFinalAmount()
         case .income:
             if finalAmountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 finalAmountText = originalAmountText
@@ -635,35 +737,13 @@ struct BillFormView: View {
     }
 
     private func syncAmountsFromOriginalAmount() {
-        guard billType == .expense,
-              let originalAmountCents,
-              originalAmountCents > 0
-        else {
-            updateFinalAndDiscountFields(finalCents: nil, originalCents: originalAmountCents)
-            updateDiscountRateText(finalCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        // 修改原价时保持折扣（折扣率）不变，联动实付（与优惠金额）。
-        if discountRateFraction != nil {
-            syncAmountsFromDiscountRate()
-            return
-        }
-
-        switch amountCompanionField {
-        case "discountAmount" where discountAmountCents != nil:
+        guard billType == .expense else { return }
+        if pricingMode == .totalDiscount {
+            amountCompanionField = "discountAmount"
             syncAmountsFromDiscountAmount()
-        case "finalAmount" where finalAmountCents != nil:
+        } else {
+            amountCompanionField = "finalAmount"
             syncAmountsFromFinalAmount()
-        default:
-            if discountAmountCents != nil {
-                syncAmountsFromDiscountAmount()
-            } else if finalAmountCents != nil {
-                syncAmountsFromFinalAmount()
-            } else {
-                updateFinalAndDiscountFields(finalCents: originalAmountCents, originalCents: originalAmountCents)
-                updateDiscountRateText(finalCents: originalAmountCents, originalCents: originalAmountCents)
-            }
         }
     }
 
@@ -806,6 +886,10 @@ struct BillFormView: View {
         )
 
         record.title = trimmedTitle
+        record.quantity = quantity ?? 1
+        record.pricingMode = pricingMode.rawValue
+        record.originalUnitPriceCents = keepsOriginalPricing ? initialPricing?.originalUnitPriceCents : (billType == .expense ? originalUnitCents : finalAmountCents)
+        record.unitPriceCents = !pricingChanged && initialPricing != nil ? initialPricing?.unitPriceCents : (billType != .expense || pricingMode == .unitPrice ? finalAmountCents : nil)
         record.originalAmountCents = amountValues.original
         record.discountAmountCents = amountValues.discount
         record.finalAmountCents = amountValues.final
@@ -841,20 +925,24 @@ struct BillFormView: View {
         ImageReference(data: imageData, assetID: imageAssetID)
     }
 
+    private static func initialFinal(_ bill: BillRecord) -> Int64 {
+        if bill.billType == .expense && bill.pricingMode != BillPricingMode.unitPrice.rawValue { return bill.finalAmountCents }
+        return bill.unitPriceCents ?? bill.finalAmountCents / max(1, bill.quantity)
+    }
+
+    private static func initialOriginal(_ bill: BillRecord) -> Int64 {
+        if bill.pricingMode != BillPricingMode.unitPrice.rawValue { return bill.originalAmountCents }
+        return bill.originalUnitPriceCents ?? bill.originalAmountCents / max(1, bill.quantity)
+    }
+
     private static func discountRateInput(for bill: BillRecord?) -> String {
         guard let bill, bill.billType == .expense else { return "" }
-        return discountRateInput(originalCents: bill.originalAmountCents, finalCents: bill.finalAmountCents)
+        return discountRateInput(originalCents: initialOriginal(bill), finalCents: initialFinal(bill))
     }
 
     private static func discountAmountInput(for bill: BillRecord?) -> String {
         guard let bill else { return "" }
-
-        if bill.billType == .expense,
-           bill.originalAmountCents >= bill.finalAmountCents {
-            return AppFormatters.amountInput(cents: bill.originalAmountCents - bill.finalAmountCents)
-        }
-
-        return AppFormatters.amountInput(cents: bill.discountAmountCents)
+        return AppFormatters.amountInput(cents: initialOriginal(bill) - initialFinal(bill))
     }
 
     private static func discountRateInput(originalCents: Int64, finalCents: Int64) -> String {
@@ -868,30 +956,6 @@ struct BillFormView: View {
         return formatter.string(from: NSDecimalNumber(decimal: rate)) ?? "\(rate)"
     }
 
-    private static func discountRateFraction(from text: String) -> Decimal? {
-        let sanitized = text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "折", with: "")
-            .replacingOccurrences(of: "%", with: "")
-
-        guard sanitized.isEmpty == false,
-              let value = Decimal(string: sanitized),
-              value >= 0 else {
-            return nil
-        }
-
-        if value <= 10 {
-            return value / 10
-        }
-
-        if value <= 100 {
-            return value / 100
-        }
-
-        return nil
-    }
-
     private static func finalCents(originalCents: Int64, rateFraction: Decimal) -> Int64? {
         let cents = truncatedDecimal(Decimal(originalCents) * rateFraction, scale: 0)
         return NSDecimalNumber(decimal: cents).int64Value
@@ -902,6 +966,34 @@ struct BillFormView: View {
         var result = Decimal()
         NSDecimalRound(&result, &source, scale, .down)
         return result
+    }
+}
+
+private struct BillPricingHint: UIViewRepresentable {
+    let message: String
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakStrategy = []
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .secondaryLabel
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        let language = AppLocalization.currentLanguage.resourceIdentifier ?? Bundle.main.preferredLocalizations.first
+        // 中文逐字换行，避免词组整体移到下一行后留下大段空白；英文保留单词边界。
+        label.lineBreakMode = language?.hasPrefix("zh") == true ? .byCharWrapping : .byWordWrapping
+        label.text = message
+        label.font = .preferredFont(forTextStyle: .footnote, compatibleWith: label.traitCollection)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
     }
 }
 

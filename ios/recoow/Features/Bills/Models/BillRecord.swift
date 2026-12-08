@@ -34,6 +34,10 @@ struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, P
     var storedValueAccountID: String?
     var storedValueEffectsRawValue: String? = nil
     var utilityAccountNumber: String? = nil
+    var quantity: Int64 = 1
+    var pricingMode: String = BillPricingMode.totalDiscount.rawValue
+    var originalUnitPriceCents: Int64? = nil
+    var unitPriceCents: Int64? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -64,6 +68,10 @@ struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, P
         case storedValueAccountID = "stored_value_account_id"
         case storedValueEffectsRawValue = "stored_value_effects"
         case utilityAccountNumber = "utility_account_number"
+        case quantity
+        case pricingMode = "pricing_mode"
+        case originalUnitPriceCents = "original_unit_price_cents"
+        case unitPriceCents = "unit_price_cents"
     }
 
     var occurredDate: Date {

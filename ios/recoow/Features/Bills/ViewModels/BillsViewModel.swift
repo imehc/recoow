@@ -11,7 +11,14 @@ final class BillsViewModel {
     var selectedCategory: BillCategory?
     var selectedIncomeCategory: BillIncomeCategory?
     var selectedPaymentMethod: BillPaymentMethod?
-    var errorMessage: String?
+    var errorMessage: String? {
+        get { billsObservationError ?? accountsObservationError ?? operationError }
+        set { operationError = newValue }
+    }
+
+    private var billsObservationError: String?
+    private var accountsObservationError: String?
+    private var operationError: String?
 
     @ObservationIgnored private let repository: BillRepository
     @ObservationIgnored private let syncEngine: any SyncEngine
@@ -122,9 +129,9 @@ final class BillsViewModel {
                 switch result {
                 case .success(let bills):
                     self.bills = bills
-                    self.errorMessage = nil
+                    self.billsObservationError = nil
                 case .failure(let error):
-                    self.errorMessage = error.localizedDescription
+                    self.billsObservationError = error.localizedDescription
                 }
             }
         }
@@ -136,9 +143,9 @@ final class BillsViewModel {
                 switch result {
                 case .success(let accounts):
                     self.storedValueAccounts = accounts
-                    self.errorMessage = nil
+                    self.accountsObservationError = nil
                 case .failure(let error):
-                    self.errorMessage = error.localizedDescription
+                    self.accountsObservationError = error.localizedDescription
                 }
             }
         }

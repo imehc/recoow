@@ -8,6 +8,7 @@ nonisolated enum SyncSnapshotRebase {
         table == "media_assets" ? ["storage_key", "storage_backend"] : []
     }
     static let settlementFields: Set<String> = [
+        "quantity", "pricing_mode", "original_unit_price_cents", "unit_price_cents",
         "original_amount_cents", "discount_amount_cents", "final_amount_cents",
         "transaction_type", "category", "payment_method", "stored_value_account_id",
         "settlement_status", "group_buy_valid_until", "redeemed_at", "refund_reason"

@@ -18,10 +18,11 @@ nonisolated struct SyncField {
     var jsonText = false
     var labels: [String: String] = [:]
     var format: String = ""
+    var minimum: Int64?
 
     init(_ name: String, _ type: SyncFieldType, required: Bool = false, nullable: Bool = false,
          binary: Bool = false, derived: Bool = false, defaultJSON: String? = nil,
-         enumValues: [String] = [], jsonText: Bool = false, labels: [String: String] = [:], format: String = "") {
+         enumValues: [String] = [], jsonText: Bool = false, labels: [String: String] = [:], format: String = "", minimum: Int64? = nil) {
         self.name = name
         self.type = type
         self.required = required
@@ -33,6 +34,7 @@ nonisolated struct SyncField {
         self.jsonText = jsonText
         self.labels = labels
         self.format = format
+        self.minimum = minimum
     }
 }
 
@@ -79,6 +81,9 @@ nonisolated struct SyncEntityDefinition {
                 valid = false
             }
             guard valid else { throw CloudAPIError.invalidResponse(AppLocalization.format("%@.%@ 类型不正确", table, field.name)) }
+            if let minimum = field.minimum, let number = value as? NSNumber, number.int64Value < minimum {
+                throw CloudAPIError.invalidResponse(AppLocalization.format("%@.%@ 类型不正确", table, field.name))
+            }
             if !field.enumValues.isEmpty, let text = value as? String, !field.enumValues.contains(text) {
                 throw CloudAPIError.invalidResponse(AppLocalization.format("%@.%@ 枚举不受支持", table, field.name))
             }

@@ -2,7 +2,7 @@ import GRDB
 
 /// 数据库迁移注册中心。所有版本按时间顺序追加，禁止修改已发布迁移。
 enum AppMigrator {
-    nonisolated static let currentSchemaVersion = 37
+    nonisolated static let currentSchemaVersion = 39
 
     nonisolated static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -43,6 +43,8 @@ enum AppMigrator {
         V35BillUtilityAccountNumberSchema.register(in: &migrator)
         V36MediaAssetTitleSchema.register(in: &migrator)
         V37ClientSourceSchema.register(in: &migrator)
+        V38BillQuantitySchema.register(in: &migrator)
+        V39BillPricingModeSchema.register(in: &migrator)
         return migrator
     }
 
