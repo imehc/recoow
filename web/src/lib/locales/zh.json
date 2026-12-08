@@ -241,6 +241,8 @@
   "unable_to_verify_write_receipt": "无法确认服务端回执，请重试确认结果。",
   "bill_amount_consistency": "原价减优惠应等于实付；收入和储值消费的优惠为零，金额大于零。",
   "valid_amount_required": "{label}需填写非负金额，最多两位小数。",
+  "discount_rate": "折扣",
+  "discount_rate_invalid": "请输入 0～10 之间的折扣。",
   "valid_date_required": "请为{label}填写完整日期和时间。",
   "field_required": "请填写{label}。",
   "valid_field_required": "请检查{label}的格式。",

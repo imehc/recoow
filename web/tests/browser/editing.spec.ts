@@ -187,9 +187,8 @@ test('creates all four core records with exact amounts and mobile tag objects', 
       .first()
       .fill('合成新增 ' + table);
     if (table === 'bills') {
-      await page.getByLabel('原价', { exact: false }).fill('90071992547409.93');
-      await page.getByLabel('优惠', { exact: false }).fill('0.00');
-      await page.getByLabel('实付金额', { exact: false }).fill('90071992547409.93');
+      await page.getByLabel(/^原单价/).fill('90071992547409.93');
+      await expect(page.getByLabel(/^实付合计/)).toHaveValue('90071992547409.93');
     }
     if (table === 'stored_items') await page.getByLabel('位置', { exact: false }).fill('书架');
     if (table === 'diary_entries') {
@@ -349,4 +348,42 @@ test('unsaved input stays in memory and generation changes discard the old edito
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.getByLabel(/^名称/)).toHaveValue('新世代标签');
   expect(state.writes).toEqual([]);
+});
+
+test('quantity supports both pricing modes and preserves whole-bill discounts when reopening', async ({
+  page,
+}) => {
+  const state = await editingCloud(page);
+  await page.goto(appPath('/records/bills/new'));
+  await page.getByLabel(/^标题/).fill('三件商品');
+  await expect(page.getByLabel(/^数量/)).toHaveValue('1');
+  await page.getByLabel(/^原单价/).fill('20');
+  await page.getByRole('combobox', { name: '优惠方式' }).click();
+  await page.getByRole('option', { name: '优惠后单价', exact: true }).click();
+  await page.getByLabel(/^优惠后单价/).fill('18');
+  await page.getByLabel(/^数量/).fill('3');
+  await expect(page.getByLabel(/^原价合计/)).toHaveValue('60.00');
+  await expect(page.getByLabel(/^实付合计/)).toHaveValue('54.00');
+  await page.getByLabel(/^实付合计/).fill('49');
+  await expect(page.getByLabel(/^优惠合计/)).toHaveValue('11.00');
+  await page.getByLabel(/^实付合计/).blur();
+  await page.locator('#main').evaluate((element) => element.scrollTo(0, 300));
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '已保存', exact: true })).toBeVisible();
+  const payload = JSON.parse(state.writes[0].body);
+  expect(payload.snapshot).toMatchObject({
+    quantity: 3,
+    original_unit_price_cents: 2000,
+    unit_price_cents: null,
+    pricing_mode: 'totalDiscount',
+    original_amount_cents: 6000,
+    discount_amount_cents: 1100,
+    final_amount_cents: 4900,
+  });
+  await page.goto(appPath('/records/bills/' + payload.snapshot.id + '/edit'));
+  await expect(page.getByLabel(/^数量/)).toHaveValue('3');
+  await expect(page.getByLabel(/^优惠后单价/)).toHaveCount(0);
+  await expect(page.getByLabel(/^实付合计/)).toHaveValue('49.00');
+  await page.getByLabel(/^数量/).fill('4');
+  await expect(page.getByLabel(/^实付合计/)).toHaveValue('69.00');
 });

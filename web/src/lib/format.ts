@@ -18,9 +18,9 @@ const labels: Record<string, string> = {
   created_at: '创建时间',
   updated_at: '修改时间',
   amount_cents: '金额',
-  original_amount_cents: '原价',
-  discount_amount_cents: '优惠',
-  final_amount_cents: '实付金额',
+  original_amount_cents: '原价合计',
+  discount_amount_cents: '优惠合计',
+  final_amount_cents: '实付合计',
   balance_cents: '余额',
   transaction_type: '交易类型',
   payment_method: '支付方式',
@@ -113,6 +113,7 @@ const labels: Record<string, string> = {
 };
 
 export function fieldLabel(table: string, key: string): string {
+  if (table === 'bills' && key === 'discount_rate') return t('discount_rate');
   const field = entity(table)?.fields.find((field) => field.name === key);
   return preferences.locale === 'en'
     ? ((key === 'server_updated_at_ms' ? 'Server updated at' : field?.labels.en) ??

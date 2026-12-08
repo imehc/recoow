@@ -8,6 +8,8 @@
   import { preferences, t } from '#lib/preferences.svelte.js';
   import {
     createDraft,
+    calculateBillPricingDraft,
+    discountRateFraction,
     draftChanged,
     editedSnapshot,
     editorFields,
@@ -49,7 +51,29 @@
   let confirmLeave = $state(false);
   let leaveTo = $state('');
   let leaving = $state(false);
-  const fields = $derived(editorFields(table));
+  const fields = $derived(
+    editorFields(table)
+      .flatMap((field) =>
+        table === 'bills' && field.name === 'discount_amount_cents'
+          ? [field, { name: 'discount_rate', type: 'real', format: '', group: field.group }]
+          : [field],
+      )
+      .filter((field) => {
+        if (table !== 'bills') return true;
+        const expense = draft.transaction_type?.text === 'expense';
+        if (field.name === 'pricing_mode') return expense;
+        if (field.name === 'unit_price_cents')
+          return expense && draft.pricing_mode?.text === 'unitPrice';
+        if (['discount_amount_cents', 'discount_rate'].includes(field.name)) return expense;
+        return true;
+      }),
+  );
+  const rateInvalid = $derived(
+    table === 'bills' &&
+      draft.transaction_type.text === 'expense' &&
+      draft.discount_rate.text !== initial.discount_rate.text &&
+      !discountRateFraction(draft.discount_rate.text),
+  );
   const groups = $derived([...new Set(fields.map((field) => field.group ?? ''))]);
   const dirty = $derived(draftChanged(draft, initial) || !baseRow);
   const protectedInput = $derived(
@@ -85,6 +109,7 @@
     };
   });
   function message(error: unknown): string {
+    if (error instanceof FieldError && error.reason === 'rate') return t('discount_rate_invalid');
     if (error instanceof FieldError)
       return t(
         error.reason === 'amount_consistency'
@@ -231,7 +256,17 @@
                 {table}
                 {field}
                 bind:draft={draft[field.name]}
-                disabled={locked}
+                error={field.name === 'discount_rate' && rateInvalid
+                  ? t('discount_rate_invalid')
+                  : undefined}
+                disabled={locked ||
+                  (table === 'bills' &&
+                    (field.name === 'original_amount_cents' ||
+                      (field.name === 'discount_amount_cents' &&
+                        draft.pricing_mode.text === 'unitPrice')))}
+                onedit={() => {
+                  if (table === 'bills') draft = calculateBillPricingDraft(draft, field.name);
+                }}
                 snapshot={{
                   ...original,
                   transaction_type: draft.transaction_type?.text ?? original.transaction_type,
@@ -241,6 +276,13 @@
           </div>
         </fieldset>
       {/each}
+      {#if table === 'bills'}
+        <p class="editor-hint">
+          {preferences.locale === 'zh'
+            ? '整单优惠按原单价 × 数量后扣减；修改实付会切换为整单优惠。'
+            : 'Whole-bill discounts apply after multiplying the original unit price by quantity. Editing the paid total switches to this method.'}
+        </p>
+      {/if}
       <p class="editor-hint">{t('required_fields_hint')} · {t('timezone', { zone: timezone() })}</p>
       {#if row}
         <details class="preserved-fields">

@@ -15,12 +15,16 @@
     field,
     draft = $bindable(),
     disabled = false,
+    error,
+    onedit,
     snapshot,
   }: {
     table: string;
     field: EditorField;
     draft: FieldDraft;
     disabled?: boolean;
+    error?: string;
+    onedit?: () => void;
     snapshot: Record<string, unknown>;
   } = $props();
   const id = $props.id();
@@ -47,7 +51,10 @@
         }))
       : [],
   );
-  const blocked = $derived(disabled || draft.mode !== 'value');
+  const pricingInput = $derived(
+    table === 'bills' && ['original_unit_price_cents', 'unit_price_cents'].includes(field.name),
+  );
+  const blocked = $derived(disabled || (!pricingInput && draft.mode !== 'value'));
   let tagInput = $state('');
   let selectedTag = $state('');
   const tags = $derived.by(() => {
@@ -80,6 +87,10 @@
 
 <div
   class="editor-field"
+  oninput={() => {
+    if (pricingInput) draft.mode = 'value';
+    onedit?.();
+  }}
   class:wide={dependency || ['content', 'note', 'refund_reason', 'tags_json'].includes(field.name)}
 >
   <div class="editor-label">
@@ -92,7 +103,7 @@
         ({t('currency_yuan')})
       {/if}
     </label>
-    {#if field.nullable}
+    {#if field.nullable && !pricingInput}
       <Button
         type="button"
         variant="ghost"
@@ -109,14 +120,25 @@
       </Button>
     {/if}
   </div>
-  {#if draft.mode !== 'value'}
+  {#if draft.mode !== 'value' && !pricingInput}
     <p class="unset-value">
       {draft.mode === 'missing' ? t('missing') : t('null')}
     </p>
   {:else if dependency}
     <RecordReference table={dependency.table} {label} bind:value={draft.text} disabled={blocked} />
   {:else if choices.length}
-    <SelectField {label} options={choices} bind:value={draft.text} disabled={blocked} />
+    <SelectField
+      {label}
+      options={choices}
+      bind:value={
+        () => draft.text,
+        (value) => {
+          draft.text = value;
+          onedit?.();
+        }
+      }
+      disabled={blocked}
+    />
   {:else if field.format === 'ts_ms'}
     <div class="editor-date">
       <DateField
@@ -203,7 +225,12 @@
       disabled={blocked}
       inputmode={['int', 'real'].includes(field.type) ? 'decimal' : 'text'}
       aria-required={field.required}
+      aria-invalid={!!error}
+      aria-describedby={error ? `${id}-error` : undefined}
     />
+  {/if}
+  {#if error}
+    <p id={`${id}-error`} class="field-error" role="alert">{error}</p>
   {/if}
 </div>
 
@@ -216,6 +243,10 @@
   }
   .wide {
     grid-column: 1 / -1;
+  }
+  .field-error {
+    color: var(--danger);
+    font-size: 0.75rem;
   }
   .editor-label {
     display: flex;

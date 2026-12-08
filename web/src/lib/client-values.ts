@@ -38,6 +38,10 @@ const incomeCategory: Labels = {
 const mediaKind: Labels = { photo: ['照片', 'Photo'], audio: ['语音', 'Audio'] };
 const mappings: Record<string, Labels> = {
   'bills.payment_method': payment,
+  'bills.pricing_mode': {
+    totalDiscount: ['整单优惠', 'Whole-bill discount'],
+    unitPrice: ['优惠后单价', 'Discounted unit price'],
+  },
   'bills.transaction_type': {
     expense: ['支出', 'Expense'],
     income: ['收入', 'Income'],

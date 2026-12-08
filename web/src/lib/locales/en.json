@@ -241,6 +241,8 @@
   "unable_to_verify_write_receipt": "Unable to verify the receipt. Retry to confirm the result.",
   "bill_amount_consistency": "Original minus discount must equal final. Income and stored-value use require zero discount and a positive amount.",
   "valid_amount_required": "Enter a nonnegative amount with up to two decimal places for {label}.",
+  "discount_rate": "Discount rate",
+  "discount_rate_invalid": "Enter a discount rate from 0 to 10.",
   "valid_date_required": "Enter a complete date and time for {label}.",
   "field_required": "Enter {label}.",
   "valid_field_required": "Check the format of {label}.",
