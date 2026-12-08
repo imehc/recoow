@@ -94,7 +94,11 @@ class SyncRuntime @Inject constructor(@param:ApplicationContext private val cont
             try { repository.refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* Retry on foreground. */ }
             host.observe { it.records().observeLocalChanges() }.distinctUntilChanged().debounce(750)
                 .catch { error -> if (error is CancellationException) throw error; repository.refresh() }
-                .collect { request() }
+                .collect {
+                    request()
+                    // 联网约束或关闭同步会延后任务，首页仍需反映刚保存的本地修改。
+                    repository.refresh()
+                }
         }
         scope.launch {
             repository.state.map { it.connection != null && it.enabled }.distinctUntilChanged().collect { enabled ->

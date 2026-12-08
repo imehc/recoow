@@ -19,10 +19,10 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 fun HomeRoute(vm: HomeViewModel, preferences: AppPreferences?, activeTrack: Track?, onSettings: () -> Unit,
-    onActiveTrack: () -> Unit, onTool: (String) -> Unit) {
+    onActiveTrack: () -> Unit, onTool: (String) -> Unit, syncAction: @Composable () -> Unit = {}) {
     val summary by vm.state.collectAsStateWithLifecycle()
     RecordRefreshEffect { vm.refresh() }
-    HomeScreen(preferences, summary, activeTrack, onSettings, vm::retry, onTool, onActiveTrack)
+    HomeScreen(preferences, summary, activeTrack, onSettings, vm::retry, onTool, onActiveTrack, syncAction)
 }
 
 /**
@@ -32,7 +32,7 @@ fun HomeRoute(vm: HomeViewModel, preferences: AppPreferences?, activeTrack: Trac
 @Composable
 fun HomeScreen(preferences: AppPreferences? = null, summary: HomeSummary = HomeSummary(), activeTrack: Track? = null,
     onSettings: () -> Unit = {}, onRetry: () -> Unit = {}, onTool: (String) -> Unit = {},
-    onActiveTrack: () -> Unit = { onTool(ToolRoute.LOCATION.id) }) {
+    onActiveTrack: () -> Unit = { onTool(ToolRoute.LOCATION.id) }, syncAction: @Composable () -> Unit = {}) {
     val locale = LocalConfiguration.current.locales[0]
     val names = LocalResources.current.getStringArray(R.array.home_tool_names)
     val groups = listOf(
@@ -42,7 +42,7 @@ fun HomeScreen(preferences: AppPreferences? = null, summary: HomeSummary = HomeS
     val hidden = preferences?.hiddenHomeTools.orEmpty()
     val firstVisibleGroup = groups.indexOfFirst { (_, routes) -> routes.any { it.id !in hidden } }
     val date = summary.date.format(DateTimeFormatter.ofPattern(if (locale.language == "zh") "M月d日 E" else "EEE, MMM d", locale))
-    RecoowPage(stringResource(R.string.home_title), contentSpacing = RecoowLayout.sectionGap) {
+    RecoowPage(stringResource(R.string.home_title), action = { syncAction() }, contentSpacing = RecoowLayout.sectionGap) {
         if (activeTrack != null) item(key = "active_track") {
             RecoowGroup {
                 RecoowToolRow(

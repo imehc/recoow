@@ -1,0 +1,8 @@
+<resources>
+    <string name="home_sync_accessibility">同步状态：%1$s</string>
+    <string name="home_sync_local_hint">可以继续记录和编辑，新修改会加入同步队列。</string>
+    <string name="home_sync_account">账号与云同步</string>
+    <string name="home_sync_disabled">同步已关闭</string>
+    <string name="home_sync_paused">同步已暂停</string>
+    <string name="home_sync_retry">等待重试</string>
+</resources>

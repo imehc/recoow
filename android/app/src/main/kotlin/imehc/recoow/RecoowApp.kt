@@ -45,7 +45,7 @@ fun RecoowApp(state: SettingsUiState, onAppearance: (Appearance) -> Unit, onLang
     onPickedPhotos: (Boolean) -> Unit = {}, onCameraPhotos: (Boolean) -> Unit = {},
     dataScreen: @Composable (() -> Unit, () -> Unit, () -> Unit) -> Unit = { _, _, _ -> },
     updateScreen: @Composable (() -> Unit) -> Unit = {},
-    homeScreen: @Composable (() -> Unit, (String) -> Unit) -> Unit = { settings, tool -> HomeScreen(onSettings = settings, onTool = tool) },
+    homeScreen: @Composable (() -> Unit, () -> Unit, (String) -> Unit) -> Unit = { settings, _, tool -> HomeScreen(onSettings = settings, onTool = tool) },
     statisticsScreen: @Composable (() -> Unit, (ToolRoute, String?) -> Unit) -> Unit = { history, tool -> StatisticsScreen(onHistory = history, onTool = tool) },
     historyScreen: @Composable (() -> Unit, (ToolRoute, String) -> Unit) -> Unit = { _, _ -> },
     remindersScreen: @Composable (String?, () -> Unit) -> Unit = { _, _ -> },
@@ -94,7 +94,8 @@ fun RecoowApp(state: SettingsUiState, onAppearance: (Appearance) -> Unit, onLang
         },
     ) { padding ->
         NavHost(controller, startDestination = AppTab.HOME.route, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
-            composable(AppTab.HOME.route) { homeScreen({ controller.navigate("settings") { launchSingleTop = true } }) { tool -> controller.navigate("tool/$tool") { launchSingleTop = true } } }
+            composable(AppTab.HOME.route) { homeScreen({ controller.navigate("settings") { launchSingleTop = true } },
+                { controller.navigate("account") { launchSingleTop = true } }) { tool -> controller.navigate("tool/$tool") { launchSingleTop = true } } }
             composable(AppTab.STATISTICS.route) { statisticsScreen({ controller.navigate("history") { launchSingleTop = true } }) { tool, id ->
                 controller.navigate(if (id != null) recordDestination(tool, id) else "tool/${tool.id}")
             } }

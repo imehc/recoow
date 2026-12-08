@@ -61,7 +61,7 @@ class RecordSourceNavigationTest {
         restore.setContent {
             RecoowTheme {
                 RecoowApp(SettingsUiState(), {}, {}, {}, pendingTool = pending, onToolConsumed = { pending = null },
-                    homeScreen = { _, tool -> Button(onClick = { tool(ToolRoute.REMINDERS.id) }, modifier = Modifier.testTag("open_module")) { Text("Module") } },
+                    homeScreen = { _, _, tool -> Button(onClick = { tool(ToolRoute.REMINDERS.id) }, modifier = Modifier.testTag("open_module")) { Text("Module") } },
                     statisticsScreen = { history, tool -> Column {
                         Button(onClick = history, modifier = Modifier.testTag("open_history")) { Text("History") }
                         ToolRoute.entries.forEach { route ->

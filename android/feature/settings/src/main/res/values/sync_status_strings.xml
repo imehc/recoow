@@ -1,0 +1,8 @@
+<resources>
+    <string name="home_sync_accessibility">Sync status: %1$s</string>
+    <string name="home_sync_local_hint">You can keep recording and editing. New changes will be queued for sync.</string>
+    <string name="home_sync_account">Account &amp; cloud sync</string>
+    <string name="home_sync_disabled">Sync off</string>
+    <string name="home_sync_paused">Sync paused</string>
+    <string name="home_sync_retry">Waiting to retry</string>
+</resources>

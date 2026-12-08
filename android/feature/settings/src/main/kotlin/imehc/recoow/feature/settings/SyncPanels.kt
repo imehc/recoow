@@ -17,12 +17,13 @@ import imehc.recoow.core.domain.sync.*
 import java.time.Instant
 
 @Composable internal fun syncStatusText(state: SyncState): String = stringResource(when {
-    state.running -> R.string.account_sync_running
+    state.synchronizing -> R.string.account_sync_running
     state.problem == SyncProblem.AUTHENTICATION -> R.string.account_login
+    state.problem == SyncProblem.INCOMPATIBLE || state.problem == SyncProblem.RESET -> R.string.home_sync_paused
     state.conflicts.isNotEmpty() -> R.string.account_sync_conflicts
-    !state.enabled -> R.string.account_sync_paused
-    state.problem == SyncProblem.CONNECTION -> R.string.account_sync_waiting_network
-    state.problem != null || state.pending > 0 || state.pendingMedia > 0 || state.waitingRows > 0 -> R.string.account_sync_waiting
+    !state.enabled -> R.string.home_sync_disabled
+    state.problem != null -> R.string.home_sync_retry
+    state.pending > 0 || state.pendingMedia > 0 || state.waitingRows > 0 || state.notificationJobs > 0 -> R.string.account_sync_waiting
     state.lastSuccessAt != null -> R.string.account_sync_done
     else -> R.string.account_sync_waiting
 })
@@ -45,11 +46,7 @@ import java.time.Instant
     BackHandler { onBack() }
     RecoowPage(stringResource(R.string.settings_sync_details), navigationIcon = { SettingsBack(onBack) },
         contentSpacing = RecoowLayout.compactSectionGap) {
-        if (state.running) item("progress") { SettingsProgress(stringResource(when (state.stage) {
-            SyncStage.PREPARING -> R.string.sync_preparing; SyncStage.UPLOADING -> R.string.sync_uploading
-            SyncStage.DOWNLOADING -> R.string.sync_downloading; SyncStage.APPLYING -> R.string.sync_applying
-            else -> R.string.sync_working
-        })) }
+        if (state.synchronizing) item("progress") { SettingsProgress(syncStageText(state.stage)) }
         item("state") { RecoowGroup {
             RecoowTextValueRow(stringResource(R.string.account_sync_status), syncStatusText(state))
             RecoowDivider()

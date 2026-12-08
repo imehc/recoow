@@ -136,7 +136,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         }
         val conflicts = current?.let { store.conflicts(it) }.orEmpty()
         val counts = current?.let { active -> store.access(active) { db ->
-            listOf(db.records().outbox(active.scope).count { it.status == "pending" }, db.records().inbox(active.scope).size,
+            listOf(db.records().outbox(active.scope).filter { it.status == "pending" }.distinctBy { it.tableName to it.entityId }.size, db.records().inbox(active.scope).size,
                 db.records().media(active.scope, "download").count { it.state == "pending" } + db.records().media(active.scope, "upload").count { it.state == "pending" },
                 db.records().notifications().size)
         } } ?: listOf(0, 0, 0, 0)
