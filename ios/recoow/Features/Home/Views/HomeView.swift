@@ -1,4 +1,5 @@
 import Combine
+import GRDB
 import SwiftUI
 
 struct HomeView: View {
@@ -7,6 +8,9 @@ struct HomeView: View {
     @State private var remindersViewModel: RemindersViewModel?
     @State private var anniversariesViewModel: AnniversariesViewModel?
     @State private var currentDate = Date()
+    @State private var syncConfiguration = HomeSyncConfiguration()
+    @State private var syncSummary: SyncQueueSummary?
+    @State private var syncSummaryFailed = false
 
     @Binding private var tabBarVisibility: Visibility
     let openSettings: () -> Void
@@ -47,8 +51,11 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(AppPalette.background, for: .navigationBar)
         .toolbar {
-            Button(AppLocalization.string("设置"), systemImage: "slider.horizontal.3", action: openSettings)
-                .tint(AppPalette.accent)
+            if syncConfiguration.configured {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HomeSyncStatusView(configuration: syncConfiguration, summary: syncSummary, failed: syncSummaryFailed)
+                }
+            }
         }
         .navigationDestination(for: ToolRoute.self) { route in
             ToolDestinationView(route: route)
@@ -69,6 +76,32 @@ struct HomeView: View {
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
             currentDate = date
         }
+        .onAppear { refreshSyncConfiguration() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            refreshSyncConfiguration()
+        }
+        .onChange(of: container.syncProgress.phase) { _, _ in refreshSyncConfiguration() }
+        .task(id: syncConfiguration.observationID) {
+            syncSummary = nil
+            syncSummaryFailed = false
+            guard syncConfiguration.configured else { return }
+            let repository = FullSyncRepository(database: container.database)
+            do {
+                for try await value in repository.observeQueueSummary(scope: syncConfiguration.scope) {
+                    guard !Task.isCancelled else { return }
+                    syncSummary = value
+                    syncSummaryFailed = false
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                syncSummary = nil
+                syncSummaryFailed = true
+            }
+        }
+    }
+
+    private func refreshSyncConfiguration() {
+        syncConfiguration = HomeSyncConfiguration(container.cloudSyncConfig)
     }
 
     private var activeSection: some View {
