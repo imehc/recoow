@@ -40,10 +40,13 @@ class SyncIntegrationTest {
         var failWrite = false
         private val values = mutableMapOf<String, Boolean>()
         private val success = mutableMapOf<String, Long>()
-        override fun clear() { values.clear(); success.clear() }
+        private val incompatible = mutableSetOf<String>()
+        override fun clear() { values.clear(); success.clear(); incompatible.clear() }
         private fun key(c: Credentials) = c.endpoint + "|" + c.account
         override fun enabled(connection: Credentials) = values[key(connection)] ?: false
-        override fun setEnabled(connection: Credentials, value: Boolean) { check(!failWrite); values[key(connection)] = value }
+        override fun setEnabled(connection: Credentials, value: Boolean) { check(!failWrite); values[key(connection)] = value; incompatible.remove(key(connection)) }
+        override fun compatibilityPaused(connection: Credentials) = key(connection) in incompatible
+        override fun pauseForCompatibility(connection: Credentials) { check(!failWrite); values[key(connection)] = false; incompatible.add(key(connection)) }
         override fun lastSuccess(connection: Credentials) = success[key(connection)]
         override fun setLastSuccess(connection: Credentials, value: Long) { success[key(connection)] = value }
     }
@@ -63,6 +66,213 @@ class SyncIntegrationTest {
             SyncEngine(vault, provider, store, received, MediaTransfer(store, File(root, "transfer")), MemoryVault(), preferences), store, received)
     }
     @After fun cleanup() = runBlocking { hosts.forEach { it.close() }; roots.forEach { it.deleteRecursively() }; Unit }
+    private class CompatibilityServer : SyncApiProvider, SyncApi {
+        var mode = "mismatch"
+        var requests = 0
+        val paths = mutableListOf<String>()
+        var onRequest: suspend () -> Unit = {}
+        override fun endpoint(value: String) = value
+        override fun create(endpoint: String, token: String?): SyncApi = this
+        override suspend fun get(path: String, query: Map<String, String>): ByteArray {
+            requests++
+            paths += path
+            onRequest()
+            when (mode) {
+                "offline" -> throw IOException("Offline")
+                "unavailable" -> throw SyncHttpException(503)
+                "malformed" -> return "{}".encodeToByteArray()
+            }
+            return buildJsonObject {
+                if (path == "api/sync/capabilities") {
+                    put("protocolVersion", 2); put("accountId", if (mode == "wrong-account") "other" else "account")
+                    put("contracts", buildJsonObject {
+                        EntityContracts.registry.entities.forEach { (table, contract) ->
+                            put(table, if (table == "bills" && mode == "mismatch") 3 else contract.version)
+                        }
+                    })
+                    put("features", JsonArray((listOf("revision", "receipts", "bootstrap", "media", "unknown_fields", "projections") +
+                        if (mode == "compatible-profiles") listOf("device_profiles_v1") else emptyList()).map(::JsonPrimitive)))
+                    put("dataset", buildJsonObject { put("generation", "generation"); put("head", 0); put("minCursor", 0) })
+                    put("limits", buildJsonObject { put("pushItems", 100); put("pullEntries", 500); put("mediaBytes", 10485760) })
+                } else {
+                    check(path in setOf("api/sync/snapshots", "api/sync/changes"))
+                    put("generation", "generation"); put("watermark", 0); put("cursor", 0); put("more", false); put("entries", JsonArray(emptyList()))
+                }
+            }.toString().encodeToByteArray()
+        }
+        override suspend fun post(path: String, body: JsonObject): ByteArray = error("Unexpected POST")
+        override suspend fun delete(path: String): ByteArray = error("Unexpected DELETE")
+        override suspend fun upload(key: String, checksum: String, type: String, file: File): ByteArray = error("Unexpected upload")
+        override suspend fun download(key: String, file: File, limit: Long): Unit = error("Unexpected download")
+    }
+
+    @Test fun compatibilityPauseRequiresConfiguredReachableServerAndPreservesLocalBills() = runBlocking {
+        val server = CompatibilityServer()
+        val preferences = TestSyncPreferences()
+        val client = client(server, preferences = preferences)
+        assertTrue(client.engine.sync())
+        assertEquals(0, server.requests)
+        assertNull(client.engine.state.value.problem)
+        val connection = Credentials("compatibility", "https://compatibility.example/", "account", "device", "token")
+        client.vault.save(connection)
+        client.engine.setEnabled(true)
+        val bill = JsonObject(fields("bills") + mapOf("stored_value_account_id" to JsonNull, "image_asset_id" to JsonNull))
+        client.records.save(listOf(RecordChange("bills", "local", bill.toString(), timestamp, client.vault.localDeviceId)))
+        val before = client.records.find("bills", "local")
+        val changes = client.host.access { it.records().observeLocalChanges().first() }
+        for (mode in listOf("offline", "unavailable", "malformed")) {
+            server.mode = mode
+            assertFalse(client.engine.sync())
+            assertTrue(client.engine.state.value.enabled)
+            assertFalse(preferences.compatibilityPaused(connection))
+            assertEquals(before, client.records.find("bills", "local"))
+        }
+        server.mode = "mismatch"
+        assertFalse(client.engine.sync())
+        assertFalse(client.engine.state.value.enabled)
+        assertTrue(preferences.compatibilityPaused(connection))
+        assertEquals(SyncProblem.INCOMPATIBLE, client.engine.state.value.problem)
+        assertEquals(connection, client.vault.load())
+        assertEquals(before, client.records.find("bills", "local"))
+        assertEquals(changes, client.host.access { it.records().observeLocalChanges().first() })
+        val requests = server.requests
+        assertTrue(client.engine.sync())
+        assertEquals(requests, server.requests)
+        client.engine.refresh()
+        assertEquals(SyncProblem.INCOMPATIBLE, client.engine.state.value.problem)
+        client.records.save(listOf(RecordChange("bills", "local", """{"note":"暂停同步时仍可编辑"}""", timestamp + 1, client.vault.localDeviceId)))
+        assertEquals("暂停同步时仍可编辑", Json.parseToJsonElement(client.records.find("bills", "local")!!.snapshotJson).jsonObject.text("note"))
+    }
+
+    @Test fun compatibilityIsRecheckedAfterReenablingSync() = runBlocking {
+        val server = CompatibilityServer()
+        val client = client(server)
+        client.vault.save(Credentials("compatibility", "https://compatibility.example/", "account", "device", "token"))
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        assertFalse(client.engine.state.value.enabled)
+        server.mode = "compatible"
+        client.engine.setEnabled(true)
+        assertTrue(client.engine.sync())
+        assertTrue(client.engine.state.value.enabled)
+        assertNull(client.engine.state.value.problem)
+        assertNotNull(client.engine.state.value.lastSuccessAt)
+    }
+
+    @Test fun pausedCompatibilityRecoveryOnlyReadsCapabilitiesAndKeepsLocalState() = runBlocking {
+        val server = CompatibilityServer()
+        val preferences = TestSyncPreferences()
+        val client = client(server, withSource = true, preferences = preferences)
+        val connection = Credentials("compatibility", "https://compatibility.example/", "account", "device", "token")
+        client.vault.save(connection)
+        val session = client.store.prepare(connection, Capabilities("account", "generation", 42, 0, 100, 500, 10485760))
+        client.records.save(listOf(RecordChange("diary_tags", "local", """{"name":"local"}""", timestamp, client.vault.localDeviceId)))
+        client.host.access { db ->
+            db.records().put(requireNotNull(db.records().target(session.scope)).copy(appliedCursor = 42, receivedCursor = 42))
+            db.records().put(SyncRow(session.scope, "diary_tags", "local", 43, """{"snapshot":{"name":"remote"}}"""))
+            db.records().put(SyncConflict(session.scope, "conflict", "diary_tags", "local", """{"name":"local"}""", """{"name":"remote"}""", 43, timestamp))
+        }
+        preferences.setLastSuccess(connection, 123)
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        val before = client.engine.state.value
+        val queued = client.host.access { it.records().outbox(session.scope) }
+        val target = client.store.target(session)
+        val record = client.records.find("diary_tags", "local")
+        val requests = server.requests
+        server.mode = "compatible-profiles"
+        client.engine.refreshCompatibilityIfPaused()
+        assertEquals(requests + 1, server.requests)
+        assertEquals(List(requests + 1) { "api/sync/capabilities" }, server.paths)
+        assertFalse(preferences.enabled(connection))
+        assertFalse(preferences.compatibilityPaused(connection))
+        assertEquals(before.copy(problem = null), client.engine.state.value)
+        assertEquals(1, client.engine.state.value.conflicts.size)
+        assertEquals(queued, client.host.access { it.records().outbox(session.scope) })
+        assertEquals(target, client.store.target(session))
+        assertEquals(record, client.records.find("diary_tags", "local"))
+        client.engine.refreshCompatibilityIfPaused()
+        client.engine.sync()
+        assertEquals(requests + 1, server.requests)
+    }
+
+    @Test fun failedPausedCompatibilityRecheckKeepsWarningWithoutCreatingTarget() = runBlocking {
+        val server = CompatibilityServer()
+        val preferences = TestSyncPreferences()
+        val client = client(server, preferences = preferences)
+        val connection = Credentials("compatibility", "https://compatibility.example/", "account", "device", "token")
+        client.vault.save(connection)
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        val paused = client.engine.state.value
+        for (mode in listOf("mismatch", "offline", "unavailable", "malformed", "wrong-account")) {
+            server.mode = mode
+            client.engine.refreshCompatibilityIfPaused()
+            assertEquals(paused, client.engine.state.value)
+            assertTrue(preferences.compatibilityPaused(connection))
+            assertFalse(preferences.enabled(connection))
+            assertNull(client.host.access { it.records().activeScope() })
+        }
+    }
+
+    @Test fun ordinaryDisabledAndUnconfiguredConnectionsDoNotRecheckCompatibility() = runBlocking {
+        val server = CompatibilityServer()
+        val client = client(server)
+        client.engine.refreshCompatibilityIfPaused()
+        assertEquals(0, server.requests)
+        client.vault.save(Credentials("compatibility", "https://compatibility.example/", "account", "device", "token"))
+        client.engine.setEnabled(false)
+        client.engine.refreshCompatibilityIfPaused()
+        assertEquals(0, server.requests)
+    }
+
+    @Test fun pausedCompatibilityRecheckIgnoresReplacedConnectionAndCancellation() = runBlocking {
+        for (cancelled in listOf(false, true)) {
+            val server = CompatibilityServer()
+            val preferences = TestSyncPreferences()
+            val client = client(server, preferences = preferences)
+            val connection = Credentials("compatibility", "https://compatibility.example/", "account", "device", "token")
+            client.vault.save(connection)
+            client.engine.setEnabled(true)
+            assertFalse(client.engine.sync())
+            server.mode = "compatible"
+            val started = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            server.onRequest = { started.complete(Unit); resume.await() }
+            val check = launch { client.engine.refreshCompatibilityIfPaused() }
+            withTimeout(5000) { started.await() }
+            if (cancelled) check.cancelAndJoin() else {
+                client.vault.save(connection.copy(token = "replacement-token"))
+                resume.complete(Unit)
+                check.join()
+            }
+            assertTrue(preferences.compatibilityPaused(connection))
+            assertFalse(preferences.enabled(connection))
+            assertEquals(SyncProblem.INCOMPATIBLE, client.engine.state.value.problem)
+        }
+    }
+
+    @Test fun pausedCompatibilityRecheckCannotClearNewerIncompatibility() = runBlocking {
+        val server = CompatibilityServer()
+        val client = client(server)
+        client.vault.save(Credentials("compatibility", "https://compatibility.example/", "account", "device", "token"))
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        server.onRequest = { started.complete(Unit); resume.await() }
+        val check = launch { client.engine.refreshCompatibilityIfPaused() }
+        withTimeout(5000) { started.await() }
+        server.onRequest = {}
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        server.mode = "compatible"
+        resume.complete(Unit)
+        check.join()
+        assertEquals(SyncProblem.INCOMPATIBLE, client.engine.state.value.problem)
+        assertFalse(client.engine.state.value.enabled)
+    }
+
     @Test fun invalidServerAddressIsReportedBeforePairingMakesAnyRequest() = runBlocking {
         val provider = object : SyncApiProvider by SyncApiFactory() {
             override fun create(endpoint: String, token: String?): SyncApi = error("Invalid address must not reach pairing")

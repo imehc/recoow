@@ -7,6 +7,8 @@ interface SyncPreferences {
     fun clear() {}
     fun enabled(connection: Credentials): Boolean
     fun setEnabled(connection: Credentials, value: Boolean)
+    fun compatibilityPaused(connection: Credentials): Boolean
+    fun pauseForCompatibility(connection: Credentials)
     fun lastSuccess(connection: Credentials): Long?
     fun setLastSuccess(connection: Credentials, value: Long)
 }
@@ -15,7 +17,13 @@ class StoredSyncPreferences(context: Context) : SyncPreferences {
     override fun clear() { check(store.edit().clear().commit()) }
     private fun key(c: Credentials) = SyncEngine.endpointHash(c.endpoint + "\n" + c.account)
     override fun enabled(connection: Credentials) = store.getBoolean("enabled:${key(connection)}", false)
-    override fun setEnabled(connection: Credentials, value: Boolean) { check(store.edit().putBoolean("enabled:${key(connection)}", value).commit()) }
+    override fun setEnabled(connection: Credentials, value: Boolean) {
+        check(store.edit().putBoolean("enabled:${key(connection)}", value).remove("incompatible:${key(connection)}").commit())
+    }
+    override fun compatibilityPaused(connection: Credentials) = store.getBoolean("incompatible:${key(connection)}", false)
+    override fun pauseForCompatibility(connection: Credentials) {
+        check(store.edit().putBoolean("enabled:${key(connection)}", false).putBoolean("incompatible:${key(connection)}", true).commit())
+    }
     override fun lastSuccess(connection: Credentials) = store.getLong("success:${key(connection)}", 0).takeIf { it > 0 }
     override fun setLastSuccess(connection: Credentials, value: Long) { check(store.edit().putLong("success:${key(connection)}", value).commit()) }
 }

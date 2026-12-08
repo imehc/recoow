@@ -26,6 +26,8 @@ interface SyncRepository {
     suspend fun refreshDevices()
     suspend fun revokeDevice(id: String)
     suspend fun refresh()
+    /** 仅为协议不兼容的暂停连接重新校验能力，不开启同步。 */
+    suspend fun refreshCompatibilityIfPaused()
     suspend fun connect(endpoint: String, method: ConnectionMethod, secret: String, deviceName: String, username: String = "")
     suspend fun confirmCloudReset()
     suspend fun disconnect()

@@ -1,6 +1,9 @@
 package imehc.recoow.core.sync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -66,12 +69,27 @@ class SyncRuntime @Inject constructor(@param:ApplicationContext private val cont
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
     private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        private var lastNetwork: Pair<Network, Boolean>? = null
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
+            val next = network to capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (next == lastNetwork) return
+            lastNetwork = next
+            scope.launch { repository.refreshCompatibilityIfPaused() }
+        }
+        override fun onLost(network: Network) {
+            if (lastNetwork?.first == network) lastNetwork = null
+        }
+    }
 
     @OptIn(FlowPreview::class)
     fun start() {
         if (started) return
         started = true
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
+        scope.launch { repository.refreshCompatibilityIfPaused() }
         scope.launch {
             try { repository.refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* Retry on foreground. */ }
             host.observe { it.records().observeLocalChanges() }.distinctUntilChanged().debounce(750)
@@ -89,7 +107,10 @@ class SyncRuntime @Inject constructor(@param:ApplicationContext private val cont
             }
         }
     }
-    override fun onStart(owner: LifecycleOwner) { request() }
+    override fun onStart(owner: LifecycleOwner) {
+        scope.launch { repository.refreshCompatibilityIfPaused() }
+        request()
+    }
     fun request() {
         if (!repository.state.value.enabled || repository.state.value.connection == null) return
         WorkManager.getInstance(context).enqueueUniqueWork("sync-on-demand", ExistingWorkPolicy.KEEP,

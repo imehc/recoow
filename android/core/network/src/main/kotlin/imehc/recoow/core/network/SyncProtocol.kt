@@ -15,23 +15,36 @@ fun JsonObject.flag(key: String): Boolean = getValue(key).jsonPrimitive.let {
 fun decodeObject(bytes: ByteArray): JsonObject = APIFields.rename(
     Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)), true).jsonObject
 
+/** 仅用于成功收到的能力响应；网络失败、普通响应错误不能触发持久暂停。 */
+class SyncCompatibilityException(message: String) : IllegalArgumentException(message)
+
 data class Capabilities(val account: String, val generation: String, val head: Long, val minCursor: Long,
     val pushLimit: Int, val pullLimit: Int, val mediaLimit: Long, val manifestBootstrap: Boolean = false, val mutationOrigin: Boolean = false, val deviceProfiles: Boolean = false,
     val accountCredentials: Boolean = false) {
     companion object {
         fun decode(raw: JsonObject, account: String, contracts: Map<String, Int>): Capabilities {
-            require(raw.integer("protocolVersion") == 2L && raw.text("accountId") == account)
+            val protocolVersion = raw.integer("protocolVersion")
+            require(raw.text("accountId") == account)
             val versions = raw.getValue("contracts").jsonObject
-            require(versions.keys == contracts.keys && contracts.all { (table, version) -> versions.integer(table) == version.toLong() })
-            val features = raw.getValue("features").jsonArray.map { it.jsonPrimitive.content }.toSet()
-            require(features.containsAll(setOf("revision", "receipts", "bootstrap", "media", "unknown_fields", "projections")))
+            val actualContracts = versions.keys.associateWith { versions.integer(it) }
+            val features = raw.getValue("features").jsonArray.map {
+                require(it.jsonPrimitive.isString); it.jsonPrimitive.content
+            }.toSet()
             val dataset = raw.getValue("dataset").jsonObject
+            val generation = dataset.text("generation")
             val head = dataset.integer("head"); val min = dataset.integer("minCursor")
             require(head >= min && min >= 0)
             val limits = raw.getValue("limits").jsonObject
             val push = limits.integer("pushItems"); val pull = limits.integer("pullEntries"); val media = limits.integer("mediaBytes")
             require(push in 1..1000 && pull in 1..2000 && media in 1..200L * 1024 * 1024)
-            return Capabilities(account, dataset.text("generation"), head, min, push.toInt(), pull.toInt(), media,
+            if (protocolVersion != 2L) throw SyncCompatibilityException("Incompatible sync protocol")
+            if (actualContracts.keys != contracts.keys || contracts.any { (table, version) -> actualContracts[table] != version.toLong() }) {
+                throw SyncCompatibilityException("Incompatible data contracts")
+            }
+            if (!features.containsAll(setOf("revision", "receipts", "bootstrap", "media", "unknown_fields", "projections"))) {
+                throw SyncCompatibilityException("Incompatible sync capabilities")
+            }
+            return Capabilities(account, generation, head, min, push.toInt(), pull.toInt(), media,
                 "manifest_bootstrap_v1" in features, "mutation_origin_v1" in features, "device_profiles_v1" in features, "account_credentials_v1" in features)
         }
     }

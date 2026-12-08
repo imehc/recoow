@@ -17,6 +17,13 @@ class SyncProtocolTest {
         rejected { Capabilities.decode(response, "account", mapOf("bills" to 4)) }
         rejected { Capabilities.decode(response, "account", mapOf("reminders" to 3)) }
         rejected { Capabilities.decode(response.change("features", JsonArray(emptyList())), "account", mapOf("bills" to 3)) }
+        assertThrows(SyncCompatibilityException::class.java) { Capabilities.decode(response, "account", mapOf("bills" to 4)) }
+        assertThrows(SyncCompatibilityException::class.java) { Capabilities.decode(response.change("protocolVersion", JsonPrimitive(3)), "account", mapOf("bills" to 3)) }
+        val wrongAccount = assertThrows(IllegalArgumentException::class.java) { Capabilities.decode(response, "other-account", mapOf("bills" to 3)) }
+        assertFalse(wrongAccount is SyncCompatibilityException)
+        val invalidCursor = response.change("dataset", response.getValue("dataset").jsonObject.change("minCursor", JsonPrimitive(8)))
+        val invalid = assertThrows(IllegalArgumentException::class.java) { Capabilities.decode(invalidCursor, "account", mapOf("bills" to 4)) }
+        assertFalse(invalid is SyncCompatibilityException)
     }
 
     @Test fun rowKeepsUnknownFieldsAndExactIntegersButRejectsInconsistentMetadata() {

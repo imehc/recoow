@@ -23,6 +23,8 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
     private val pendingCredentials: CredentialStore, private val preferences: SyncPreferences) : SyncRepository, AccountSecurityRepository {
     private val mutex = Mutex()
     private val toggleMutex = Mutex()
+    private val compatibilityMutex = Mutex()
+    private var compatibilityRevision = 0L
     @Volatile private var activeSync: Job? = null
     @Volatile private var disabling = false
     private val mutableState = MutableStateFlow(SyncState())
@@ -59,7 +61,9 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             mutex.withLock {
                 try {
                     val connection = requireNotNull(credentials.load())
+                    compatibilityRevision++
                     preferences.setEnabled(connection, enabled)
+                    mutableState.update { it.copy(problem = null) }
                     refreshState()
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { mutableState.update { it.copy(problem = problem(e)) } }
             }
@@ -92,6 +96,31 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         } catch (error: Exception) { mutableState.update { it.copy(loaded = true, problem = problem(error)) } }
     } }
 
+    override suspend fun refreshCompatibilityIfPaused() = withContext(Dispatchers.IO) {
+        compatibilityMutex.lock()
+        try {
+            val candidate = mutex.withLock {
+                val connection = credentials.load() ?: return@withLock null
+                if (disabling || preferences.enabled(connection) || !preferences.compatibilityPaused(connection)) return@withLock null
+                Triple(connection, store.host.sessionToken(), compatibilityRevision)
+            } ?: return@withContext
+            val (connection, databaseToken, revision) = candidate
+            // 暂停期间只读能力接口，不注册设备、不建立同步目标，也不恢复自动同步。
+            readCapabilities(apiProvider.create(connection.endpoint, connection.token), connection)
+            currentCoroutineContext().ensureActive()
+            mutex.withLock {
+                if (disabling || credentials.load() != connection || compatibilityRevision != revision || preferences.enabled(connection) ||
+                    !preferences.compatibilityPaused(connection) || store.host.sessionToken() != databaseToken) return@withLock
+                preferences.setEnabled(connection, false)
+                mutableState.update { it.copy(problem = it.problem.takeUnless { problem -> problem == SyncProblem.INCOMPATIBLE }) }
+                refreshState()
+            }
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (_: Exception) {
+            // 离线、无效响应或仍不兼容都不能证明已恢复，保留原有暂停原因。
+        } finally { compatibilityMutex.unlock() }
+    }
+
     private suspend fun refreshState(session: SyncSession? = null) {
         val connection = credentials.load()
         if (accountConnectionId != connection?.connectionId) {
@@ -114,6 +143,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         mutableState.update { it.copy(loaded = true, connection = connection?.let { c -> SyncConnection(c.endpoint, c.account, c.serverDevice, c.canPair) },
             pending = counts[0], waitingRows = counts[1], pendingMedia = counts[2], notificationJobs = counts[3], conflicts = conflicts,
             enabled = connection?.let(preferences::enabled) == true, lastSuccessAt = connection?.let(preferences::lastSuccess),
+            problem = if (connection?.let(preferences::compatibilityPaused) == true) SyncProblem.INCOMPATIBLE else it.problem,
             recoveryKey = pending?.recoveryKey ?: connection?.recoveryKey) }
     }
 
@@ -388,10 +418,22 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
     }
 
     private suspend fun capabilities(api: SyncApi, connection: Credentials): Capabilities {
-        val caps = Capabilities.decode(decodeObject(api.get("api/sync/capabilities")), connection.account, store.contracts)
+        val caps = try { readCapabilities(api, connection) }
+        catch (error: SyncCompatibilityException) {
+            // 未保存的新连接或已替换的凭据不能关闭当前连接的同步。
+            if (credentials.load() == connection) {
+                compatibilityRevision++
+                preferences.pauseForCompatibility(connection)
+                mutableState.update { it.copy(enabled = false, problem = SyncProblem.INCOMPATIBLE) }
+            }
+            throw error
+        }
         if (caps.deviceProfiles) store.host.clientSource?.profile()?.let { api.put("api/devices/current/profile", it) }
         return caps
     }
+
+    private suspend fun readCapabilities(api: SyncApi, connection: Credentials): Capabilities =
+        Capabilities.decode(decodeObject(api.get("api/sync/capabilities")), connection.account, store.contracts)
 
     private suspend fun receivePages(session: SyncSession, api: SyncApi, caps: Capabilities, bootstrapOnly: Boolean) {
         repeat(100) {
