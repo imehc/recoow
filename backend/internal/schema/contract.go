@@ -87,6 +87,9 @@ func validateValue(column Column, raw json.RawMessage) error {
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return fmt.Errorf("expected int64")
 		}
+		if column.Minimum != nil && value < *column.Minimum {
+			return fmt.Errorf("must be at least %d", *column.Minimum)
+		}
 	case "real":
 		var value float64
 		if err := json.Unmarshal(raw, &value); err != nil || math.IsInf(value, 0) || math.IsNaN(value) {

@@ -57,6 +57,8 @@ def render():
                 labels = ", ".join(string(key) + ": " + string(value) for key, value in column["labels"].items())
                 arguments.append("labels: [" + labels + "]")
             arguments.append("format: " + string(column["format"]))
+            if "minimum" in column:
+                arguments.append("minimum: " + str(column["minimum"]))
             lines.append("                SyncField(" + ", ".join(arguments) + "),")
         lines += ["            ],", "            dependencies: ["]
         for dependency in manifest.get("dependencies", []):

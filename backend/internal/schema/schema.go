@@ -33,6 +33,7 @@ type Localized struct {
 
 // Column 描述实体的一列字段。name 为 snake_case 列名，与 iOS 快照一致。
 type Column struct {
+	Minimum    *int64          `json:"minimum,omitempty"`
 	Name       string          `json:"name"`
 	Type       string          `json:"type"`
 	Format     string          `json:"format"`

@@ -8,6 +8,7 @@ import (
 // 结算相关字段构成一个整体：分开合并各自编辑的部分，
 // 可能产生两端都未预期的金额或余额变动。
 var billSettlementFields = []string{
+	"quantity", "pricing_mode", "original_unit_price_cents", "unit_price_cents",
 	"original_amount_cents", "discount_amount_cents", "final_amount_cents",
 	"transaction_type", "category", "payment_method", "stored_value_account_id",
 	"settlement_status", "group_buy_valid_until", "redeemed_at", "refund_reason",

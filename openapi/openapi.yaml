@@ -5977,6 +5977,8 @@ components:
         - updated_at
         - device_id
         - title
+        - quantity
+        - pricing_mode
         - original_amount_cents
         - discount_amount_cents
         - final_amount_cents
@@ -6071,6 +6073,60 @@ components:
             listable: true
             group: 基本信息
           description: 标题
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+          default: 1
+          x-recoow:
+            format: int
+            editable: true
+            labels:
+              zh: 数量
+              en: Quantity
+            listable: true
+            group: 金额
+          description: 正整数数量，旧账单默认为 1
+        original_unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          x-recoow:
+            format: amount_cents
+            editable: true
+            labels:
+              zh: 原单价
+              en: Original unit price
+            group: 金额
+          description: 原单价（分）；旧账单可缺省，原价合计仍以 original_amount_cents 为准
+        pricing_mode:
+          type: string
+          enum:
+            - totalDiscount
+            - unitPrice
+          default: totalDiscount
+          x-recoow:
+            format: text
+            editable: true
+            labels:
+              zh: 优惠方式
+              en: Discount method
+            group: 金额
+          description: 默认整单优惠；unitPrice 按优惠后单价乘数量计算，直接修改实付切换为 totalDiscount
+        unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          x-recoow:
+            format: amount_cents
+            editable: true
+            labels:
+              zh: 优惠后单价
+              en: Discounted unit price
+            group: 金额
+          description: 优惠后单价（分），仅 unitPrice 方式使用；整单优惠时为空，不反除实付生成有舍入误差的单价
         original_amount_cents:
           type: integer
           format: int64
@@ -6333,8 +6389,8 @@ components:
           description: 缴费号码
       x-recoow-sync:
         table: bills
-        manifestVersion: 5
-        dataVersion: 3
+        manifestVersion: 6
+        dataVersion: 4
         minDataVersion: 1
         summary:
           zh: 账单

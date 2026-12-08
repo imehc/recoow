@@ -20,6 +20,7 @@ func LoadOpenAPI(path string) (*Registry, error) {
 				Sync       *Manifest `json:"x-recoow-sync"`
 				Required   []string  `json:"required"`
 				Properties map[string]struct {
+					Minimum  *int64          `json:"minimum"`
 					Type     string          `json:"type"`
 					Nullable bool            `json:"nullable"`
 					Enum     []string        `json:"enum"`
@@ -63,6 +64,7 @@ func LoadOpenAPI(path string) (*Registry, error) {
 			column.Nullable = definition.Nullable
 			column.EnumValues = definition.Enum
 			column.Default = definition.Default
+			column.Minimum = definition.Minimum
 			manifest.Columns = append(manifest.Columns, column)
 		}
 		list = append(list, manifest)

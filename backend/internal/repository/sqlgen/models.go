@@ -79,6 +79,10 @@ type Bill struct {
 	UtilityAccountNumber          sql.NullString
 	ReferenceStoredValueAccountID sql.NullString
 	ReferenceImageAssetID         sql.NullString
+	Quantity                      sql.NullInt64
+	PricingMode                   sql.NullString
+	OriginalUnitPriceCents        sql.NullInt64
+	UnitPriceCents                sql.NullInt64
 }
 
 type ChangeEvent struct {

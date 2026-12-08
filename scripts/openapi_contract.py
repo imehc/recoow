@@ -37,6 +37,8 @@ def manifests(path=SPEC):
                 column["enumValues"] = definition["enum"]
             if "default" in definition:
                 column["default"] = definition["default"]
+            if "minimum" in definition:
+                column["minimum"] = definition["minimum"]
             column.update(metadata)
             columns.append(column)
         result.append({**options, "columns": columns})
