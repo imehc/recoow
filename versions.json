@@ -5,7 +5,7 @@
     "buildBase": 6
   },
   "ios": {
-    "version": "0.5.0",
+    "version": "0.5.1",
     "buildBase": 1
   },
   "backend": {
