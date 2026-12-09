@@ -208,16 +208,16 @@ func (identity *Identity) Authorize(token string) (domain.Device, error) {
 func (identity *Identity) AuthorizeSession(token string) (domain.Device, domain.Session, error) {
 	session, err := identity.store.SessionByToken(hex.EncodeToString(HashToken(token)))
 	if err != nil {
-		return domain.Device{}, domain.Session{}, ErrUnauthorized
+		return domain.Device{}, domain.Session{}, err
 	}
 	device, err := identity.store.GetDevice(session.DeviceID)
 	if err != nil {
-		return domain.Device{}, domain.Session{}, ErrUnauthorized
+		return domain.Device{}, domain.Session{}, err
 	}
 	// 已有会话读取账号的最新授权，不把登录时的范围当成永久上限。
 	session.Access, err = identity.accountSessionAccess(device.AccountID)
 	if err != nil {
-		return domain.Device{}, domain.Session{}, ErrUnauthorized
+		return domain.Device{}, domain.Session{}, err
 	}
 	return device, session, nil
 }

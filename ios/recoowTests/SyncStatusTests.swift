@@ -9,12 +9,10 @@ final class SyncStatusTests: XCTestCase {
     func testHomeAndDetailsRenderWithConfiguredSync() async throws {
         let container = AppContainer.preview
         let config = container.cloudSyncConfig
-        config.reset()
-        config.baseURL = "https://sync-preview.invalid"
-        config.accountID = "preview"
-        config.deviceToken = "preview"
-        config.isSyncEnabled = false
-        defer { config.reset() }
+        try config.reset()
+        try config.installDeviceCredentials(endpoint: "https://sync-preview.invalid", accountID: "preview",
+            deviceID: "preview-device", token: "preview", enableSync: false)
+        defer { try? config.reset() }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.keyWindow
         let window = UIWindow(windowScene: scene)

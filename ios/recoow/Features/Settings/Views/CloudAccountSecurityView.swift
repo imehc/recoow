@@ -40,7 +40,7 @@ struct CloudAccountSecurityView: View {
                         LabeledContent(text("用户名"), value: text(supported ? "设置密码后生成" : loading ? "正在读取账号" : "暂未读取"))
                     }
                 } else {
-                    NavigationLink(text("启用云同步")) { CloudAccountLoginView() }
+                    NavigationLink(text(config.lastSyncState == "authentication" ? "登录账号" : "启用云同步")) { CloudAccountLoginView() }
                 }
                 if configured {
                     LabeledContent(text("服务器"), value: config.baseURL)
@@ -155,8 +155,12 @@ struct CloudAccountSecurityView: View {
         .onDisappear { loadTask?.cancel() }
         .alert(text("退出账号？"), isPresented: $showingLogout) {
             Button(text("退出账号"), role: .destructive) {
-                config.disconnect()
-                Task { await container.syncEngine.cancelScan(); result = nil; error = nil; await reload() }
+                do {
+                    try config.disconnect()
+                    Task { await container.syncEngine.cancelScan(); result = nil; error = nil; await reload() }
+                } catch {
+                    self.error = CloudAccountValidation.message(for: error)
+                }
             }
             Button(text("取消"), role: .cancel) {}
         } message: { Text(text("退出后停止云同步，本机与云端资料均保留。")) }

@@ -129,6 +129,25 @@ func (q *Queries) ListDevices(ctx context.Context, accountID string) ([]Device, 
 	return items, nil
 }
 
+const rotateDeviceToken = `-- name: RotateDeviceToken :execrows
+UPDATE devices SET token_hash = $1
+WHERE id = $2 AND token_hash = $3
+`
+
+type RotateDeviceTokenParams struct {
+	NextHash    string
+	ID          string
+	CurrentHash string
+}
+
+func (q *Queries) RotateDeviceToken(ctx context.Context, arg RotateDeviceTokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rotateDeviceToken, arg.NextHash, arg.ID, arg.CurrentHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const touchDevice = `-- name: TouchDevice :execrows
 UPDATE devices SET last_seen_at = $1 WHERE id = $2
 `

@@ -71,6 +71,19 @@ class HomeSyncPresentationTest {
         compose.onNodeWithTag("home_sync_conflicts").performScrollTo().performClick()
         compose.onNodeWithText(compose.activity.getString(SettingsR.string.sync_keep_local)).assertIsDisplayed()
         capture("home-sync-conflicts.png")
+        compose.runOnIdle {
+            openedAccount = false
+            state = SyncState(loaded = true, problem = SyncProblem.AUTHENTICATION, reconnectEndpoint = "https://example.com/")
+        }
+        assertStatus(SettingsR.string.account_login)
+        compose.onNodeWithText(compose.activity.getString(SettingsR.string.sync_error_device_token_invalid)).assertIsDisplayed()
+        compose.onNodeWithTag("home_sync_now").assertDoesNotExist()
+        compose.onNodeWithTag("home_sync_account").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(openedAccount)
+            state = SyncState(loaded = true)
+        }
+        compose.onNodeWithTag("home_sync_status").assertDoesNotExist()
     }
 
     private fun assertStatus(status: Int) {

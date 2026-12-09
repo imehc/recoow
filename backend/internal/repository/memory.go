@@ -1,12 +1,14 @@
 package repository
 
 import (
+	"bytes"
 	"fmt"
-	"github.com/imehc/recoow/backend/internal/domain"
-	"github.com/imehc/recoow/backend/internal/service"
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/imehc/recoow/backend/internal/domain"
+	"github.com/imehc/recoow/backend/internal/service"
 )
 
 // memoryStore 是 domain.Store 的纯内存实现（供测试与开发使用），不持久化。
@@ -151,6 +153,23 @@ func (s *memoryStore) GetDeviceByTokenHash(tokenHash []byte) (domain.Device, err
 		}
 	}
 	return domain.Device{}, domain.ErrNotFound
+}
+
+func (s *memoryStore) RotateDeviceToken(deviceID string, currentHash, nextHash []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	device, ok := s.devices[deviceID]
+	if !ok || !bytes.Equal(device.TokenHash, currentHash) {
+		return domain.ErrConflict
+	}
+	for id, other := range s.devices {
+		if id != deviceID && bytes.Equal(other.TokenHash, nextHash) {
+			return domain.ErrConflict
+		}
+	}
+	device.TokenHash = bytes.Clone(nextHash)
+	s.devices[deviceID] = device
+	return nil
 }
 
 func (s *memoryStore) GetDevice(id string) (domain.Device, error) {

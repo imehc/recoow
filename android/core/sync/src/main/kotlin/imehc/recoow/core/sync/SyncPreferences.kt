@@ -5,6 +5,7 @@ import android.content.Context
 /** 连接偏好只属于本机安装，键为归一化服务器地址加账户。 */
 interface SyncPreferences {
     fun clear() {}
+    var reconnectEndpoint: String?
     fun enabled(connection: Credentials): Boolean
     fun setEnabled(connection: Credentials, value: Boolean)
     fun compatibilityPaused(connection: Credentials): Boolean
@@ -15,6 +16,9 @@ interface SyncPreferences {
 class StoredSyncPreferences(context: Context) : SyncPreferences {
     private val store = context.getSharedPreferences("sync-preferences", Context.MODE_PRIVATE)
     override fun clear() { check(store.edit().clear().commit()) }
+    override var reconnectEndpoint: String?
+        get() = store.getString("reconnect_endpoint", null)
+        set(value) { check(store.edit().putString("reconnect_endpoint", value).commit()) }
     private fun key(c: Credentials) = SyncEngine.endpointHash(c.endpoint + "\n" + c.account)
     override fun enabled(connection: Credentials) = store.getBoolean("enabled:${key(connection)}", false)
     override fun setEnabled(connection: Credentials, value: Boolean) {

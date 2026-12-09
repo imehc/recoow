@@ -35,10 +35,11 @@ final class CloudSyncIntegrationTests: XCTestCase {
     private func makeConfig(baseURL: String) -> RecoowSyncConfig {
         let suite = "recoow.tests.integration." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite) ?? .standard
+        let config = RecoowSyncConfig(defaults: defaults)
         addTeardownBlock {
+            try config.reset()
             defaults.removePersistentDomain(forName: suite)
         }
-        let config = RecoowSyncConfig(defaults: defaults)
         config.baseURL = baseURL
         return config
     }
@@ -55,9 +56,8 @@ final class CloudSyncIntegrationTests: XCTestCase {
         XCTAssertFalse(created.accountId.isEmpty, "服务端必须回传 accountId")
         XCTAssertFalse(created.deviceId.isEmpty, "服务端必须回传 deviceId")
 
-        config.deviceToken = created.deviceToken
-        config.accountID = created.accountId
-        config.deviceID = created.deviceId
+        try config.installDeviceCredentials(endpoint: baseURL, accountID: created.accountId,
+            deviceID: created.deviceId, token: created.deviceToken, enableSync: false)
         XCTAssertTrue(config.isConfigured, "写入账号信息后应视为已配置")
 
         // 2) 能力协商：返回的账号 id 必须与当前账号一致。

@@ -45,6 +45,11 @@ func newEnvWithConfig(t *testing.T, cfg config.Config) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newEnvWithStore(t, cfg, st)
+}
+
+func newEnvWithStore(t *testing.T, cfg config.Config, st domain.Store) *testEnv {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	reg, err := schema.NewFromManifests(testManifests())
 	if err != nil {

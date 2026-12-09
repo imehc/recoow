@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,18 @@ def check_order(previous, current):
         raise ValueError("Android semantic version must exceed every published stable release")
 
 
-def manifest(apk, report, entry, notes):
+def in_app_notes(markdown):
+    headings = list(re.finditer(r"^ {0,3}#{1,2}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*\r?$", markdown, re.MULTILINE))
+    if not headings:
+        return markdown.strip()
+    for index, heading in enumerate(headings):
+        if heading.group(1) in ("更新内容", "主要功能"):
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(markdown)
+            return markdown[heading.end():end].strip()
+    return ""
+
+
+def manifest(apk, report, entry, release_notes):
     if (report.get("passed") is not True or report.get("mode") != "signed-apk" or
         report.get("package") != "imehc.recoow" or report.get("versionName") != entry["version"] or
         report.get("versionCode") != int(entry["build"]) or
@@ -49,6 +61,7 @@ def manifest(apk, report, entry, notes):
         raise ValueError("Release must contain only arm64-v8a")
     size = apk.stat().st_size
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    notes = in_app_notes(release_notes)
     if size not in range(1, 256 * 1024 * 1024 + 1) or digest != report["sha256"] or len(notes) > 16000:
         raise ValueError("APK hash, size or release notes invalid")
     name = f"recoow-{entry['version']}-arm64-v8a.apk"

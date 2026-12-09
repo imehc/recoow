@@ -106,10 +106,13 @@ func (m *Manager) Authorize(rawToken string) (domain.Device, error) {
 	}
 	d, err := m.st.GetDeviceByTokenHash(HashToken(rawToken))
 	if err != nil {
-		return domain.Device{}, ErrUnauthorized
+		return domain.Device{}, err
 	}
 	user, userErr := m.st.UserByAccount(d.AccountID)
-	if userErr != nil && !errors.Is(userErr, domain.ErrNotFound) || userErr == nil && user.Disabled {
+	if userErr != nil && !errors.Is(userErr, domain.ErrNotFound) {
+		return domain.Device{}, userErr
+	}
+	if user.Disabled {
 		return domain.Device{}, ErrUnauthorized
 	}
 	return d, nil

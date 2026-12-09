@@ -18,8 +18,10 @@ fun SyncScreen(state: SyncState, onBack: () -> Unit,
     onPairingCode: () -> Unit, onDismissPairingCode: () -> Unit, onEnabled: (Boolean) -> Unit = {},
     onDevices: () -> Unit = {}, onRevoke: (String) -> Unit = {},
     onLogin: (String, String, String, String) -> Unit = { _, _, _, _ -> },
-    initialMethod: ConnectionMethod = ConnectionMethod.PAIR, onReset: () -> Unit = {}) {
-    var endpoint by rememberSaveable { mutableStateOf("") }
+    initialMethod: ConnectionMethod = ConnectionMethod.PAIR, onReset: () -> Unit = {},
+    deviceAuthentication: DeviceAuthentication? = null) {
+    val reconnectAddress = state.reconnectEndpoint ?: state.connection?.endpoint?.takeIf { initialMethod == ConnectionMethod.LOGIN }
+    var endpoint by rememberSaveable { mutableStateOf(reconnectAddress.orEmpty()) }
     var method by rememberSaveable { mutableStateOf(initialMethod) }
     var device by rememberSaveable { mutableStateOf("Android") }
     // 凭据不会进入 savedInstanceState 或 ViewModel。
@@ -28,6 +30,12 @@ fun SyncScreen(state: SyncState, onBack: () -> Unit,
     var confirming by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
     var submittedLogin by remember { mutableStateOf(false) }
+    val authenticate = deviceAuthentication ?: rememberDeviceAuthentication(listOf(state.connection, method))
+    val connectTitle = stringResource(if (method == ConnectionMethod.RECOVER) R.string.sync_recover else R.string.settings_connect_confirm)
+    val reopenRecovery = SyncCredentialDialogs(state, onRecoverySaved, onDismissPairingCode, authenticate)
+    LaunchedEffect(reconnectAddress) {
+        if (endpoint.isBlank() && reconnectAddress != null) endpoint = reconnectAddress
+    }
     LaunchedEffect(state.running, state.connection, state.problem) {
         if (submittedLogin && !state.running && (state.problem == null || state.problem == SyncProblem.RESET) && state.connection != null) {
             method = ConnectionMethod.PAIR
@@ -39,6 +47,9 @@ fun SyncScreen(state: SyncState, onBack: () -> Unit,
     Box(Modifier.fillMaxSize().imePadding()) {
         RecoowPage(stringResource(if (connected) R.string.account_connection_settings else R.string.account_connect_cloud),
             navigationIcon = { SettingsBack(onBack, !state.running, "sync_back") }, contentSpacing = RecoowLayout.compactSectionGap) {
+            if (reopenRecovery != null) item("pending_recovery") { RecoowGroup {
+                RecoowRow(stringResource(R.string.sync_recovery_key), showChevron = true, onClick = reopenRecovery)
+            } }
             if (connected) {
                 val connection = requireNotNull(state.connection)
                 item("connection") { SettingsSection(stringResource(R.string.sync_section_server)) { RecoowGroup {
@@ -92,7 +103,10 @@ fun SyncScreen(state: SyncState, onBack: () -> Unit,
                     if (method != ConnectionMethod.LOGIN || AccountPasswordRules.valid(secret)) confirming = true
                 } }
                 state.problem?.let { problem -> item("problem") { SettingsBanner(
-                    if (problem == SyncProblem.AUTHENTICATION && method == ConnectionMethod.LOGIN) stringResource(R.string.account_error_auth)
+                    if (problem == SyncProblem.AUTHENTICATION && state.reconnectEndpoint != null && !attempted) {
+                        stringResource(R.string.sync_error_device_token_invalid)
+                    }
+                    else if (problem == SyncProblem.AUTHENTICATION && method == ConnectionMethod.LOGIN) stringResource(R.string.account_error_auth)
                     else syncProblemText(problem), error = true) } }
             }
             if (state.running) item("running") { SettingsProgress(stringResource(when (state.stage) {
@@ -107,9 +121,22 @@ fun SyncScreen(state: SyncState, onBack: () -> Unit,
         text = { Text(stringResource(R.string.account_login_merge_hint)) },
         confirmButton = { TextButton(onClick = {
             confirming = false
-            if (method == ConnectionMethod.LOGIN) { submittedLogin = true; onLogin(endpoint, username, secret, device) }
-            else { onConnect(endpoint, method, secret, device); secret = "" }
+            val server = endpoint
+            val selected = method
+            val input = secret
+            val loginName = username
+            val deviceName = device
+            val connect: () -> Unit = {
+                if (selected == ConnectionMethod.LOGIN) {
+                    submittedLogin = true
+                    onLogin(server, loginName, input, deviceName)
+                } else {
+                    onConnect(server, selected, input, deviceName)
+                    secret = ""
+                }
+            }
+            if (selected == ConnectionMethod.RECOVER || state.connection != null) authenticate.verify(connectTitle, connect)
+            else connect()
         }, enabled = !state.running) { Text(stringResource(if (method == ConnectionMethod.LOGIN) R.string.account_login else R.string.sync_connect)) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } })
-    SyncCredentialDialogs(state, onRecoverySaved, onDismissPairingCode)
 }

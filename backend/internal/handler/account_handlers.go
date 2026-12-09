@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/imehc/recoow/backend/internal/domain"
+	"github.com/imehc/recoow/backend/internal/handler/generated"
 	"github.com/imehc/recoow/backend/internal/service"
 )
 
@@ -59,6 +61,7 @@ func (s *Server) handleInitAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, initResponse{
 		RecoveryKey: recoveryKey,
 		DeviceToken: token,
@@ -93,6 +96,7 @@ func (s *Server) handleRecover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, pairResponse{
 		DeviceToken: token,
 		DeviceID:    deviceID,
@@ -130,6 +134,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, pairResponse{
 		DeviceToken: token,
 		DeviceID:    deviceID,
@@ -172,6 +177,7 @@ func (s *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"code": code})
 }
 
@@ -198,4 +204,23 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRotateDeviceToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var input generated.DeviceTokenRotationRequest
+	if err := decodeJSON(w, r, &input); err != nil || !service.ValidDeviceToken(input.DeviceToken) {
+		writeError(w, http.StatusBadRequest, "invalid device token")
+		return
+	}
+	device, _ := s.deviceFrom(r.Context())
+	err := s.st.RotateDeviceToken(device.ID, device.TokenHash, service.HashToken(input.DeviceToken))
+	switch {
+	case errors.Is(err, domain.ErrConflict):
+		writeError(w, http.StatusConflict, "device token changed or is already in use")
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "device token rotation unavailable")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

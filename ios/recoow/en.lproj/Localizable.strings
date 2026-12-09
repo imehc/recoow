@@ -1201,6 +1201,8 @@
 "连接服务器" = "Connect to Server";
 "登录其他账号" = "Sign In to Another Account";
 "登录账号" = "Sign In";
+"设备凭据已失效，请重新登录。本机资料已保留。" = "This device's credentials are no longer valid. Sign in again to continue syncing. Your local data is still on this device.";
+"无法访问本机设备凭据，请解锁设备后重试" = "Unlock your device and try again to access your sync credentials.";
 "密码" = "Password";
 "设置密码" = "Set Password";
 "请在主设备设置密码" = "Set a password on the primary device";

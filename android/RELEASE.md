@@ -18,6 +18,8 @@ git push origin android/v0.6.0
 
 发布产物包括 APK、`update.json`、`SHA256SUMS` 和签名产物报告；R8 mapping 在对应 Actions artifact 中归档。脚本检查已发布 Android 版本，拒绝语义版本或安装编号倒退，拒绝覆盖已发布版本。所有资产先上传草稿，完整后才公开；失败的草稿可重跑。
 
+在发布文档的 `## 更新内容` 下列出应用内要展示的变化，安装步骤和系统要求放在单独章节，GitHub Release 展示完整文档。
+
 Android 稳定 Release 占用仓库 Latest；后端和 iOS Release 必须指定 `--latest=false`。更新清单位于 `https://github.com/imehc/recoow/releases/latest/download/update.json`，其中 APK 链接指向不可覆盖的版本标签。
 
 应用会验证下载大小和 SHA-256，再检查 APK 包名、版本、最低系统和与已安装应用相同的签名。允许“安装未知应用”后，再点击安装；不会静默安装。密钥不轮换；首次分发采用独立签名，旧测试签名的数据须先保留备份，不能直接用新签名覆盖。

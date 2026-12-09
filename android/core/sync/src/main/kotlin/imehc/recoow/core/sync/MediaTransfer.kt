@@ -64,7 +64,8 @@ class MediaTransfer(private val store: SyncStore, private val temporaryDirectory
                     } }
                 }
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (error is SyncHttpException && error.deviceTokenInvalid) throw error
                 success = false
                 store.access(session) { db ->
                     val latest = db.records().media(session.scope, direction).firstOrNull { it.id == job.id }

@@ -52,7 +52,11 @@ class CredentialVault(context: Context, filename: String = "sync-credentials") :
     }
 
     @Synchronized override fun save(credentials: Credentials?) {
-        if (credentials == null) { file.delete(); return }
+        if (credentials == null) {
+            file.delete()
+            check(!file.baseFile.exists()) { "Credential deletion failed" }
+            return
+        }
         val plain = buildJsonObject {
             put("connectionId", credentials.connectionId); put("endpoint", credentials.endpoint); put("account", credentials.account)
             put("serverDevice", credentials.serverDevice); put("token", credentials.token)

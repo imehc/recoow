@@ -28,6 +28,7 @@ type Store interface {
 	CountAccounts() (int, error)
 	CreateDevice(accountID, name string, tokenHash []byte, isOwner bool, profile ...DeviceProfile) (Device, error)
 	UpdateDeviceProfile(accountID, deviceID, name string, profile DeviceProfile) error
+	RotateDeviceToken(deviceID string, currentHash, nextHash []byte) error
 	GetDeviceByTokenHash(tokenHash []byte) (Device, error)
 	GetDevice(id string) (Device, error)
 	ListDevices(accountID string) ([]Device, error)

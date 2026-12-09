@@ -207,13 +207,14 @@ struct CloudSyncSettingsView: View {
 
                 Section {
                     Button(role: .destructive) {
-                        config.discardUnconfirmedDatasetBinding()
-                        config.deviceToken = nil
-                        config.accountID = nil
-                        config.deviceID = nil
-                        config.lastSyncMessage = AppLocalization.string("尚未保存恢复密钥，未绑定")
-                        recoveryKeyToShow = nil
-                        reload()
+                        do {
+                            try config.abandonUnconfirmedDevice()
+                            config.lastSyncMessage = AppLocalization.string("尚未保存恢复密钥，未绑定")
+                            recoveryKeyToShow = nil
+                            reload()
+                        } catch {
+                            banner = CloudAccountValidation.message(for: error)
+                        }
                     } label: {
                         Text(AppLocalization.string("没保存，放弃绑定", language: language))
                     }
@@ -312,17 +313,16 @@ struct CloudSyncSettingsView: View {
         Task {
             do {
                 guard !config.hasDatasetOwner else { throw CloudAccountMismatch() }
-                let api = RecoowAPIClient(config: config)
+                let endpoint = config.baseURL
+                let api = RecoowAPIClient(config: config).sessionForEndpoint(endpoint)
                 let response = try await api.initializeAccount()
-                do { try config.bindDataset(endpoint: config.baseURL, accountID: response.accountId) }
-                catch {
-                    try? await api.sessionForEndpoint(config.baseURL, token: response.deviceToken).deleteDevice(id: response.deviceId)
+                do {
+                    try config.installDeviceCredentials(endpoint: endpoint, accountID: response.accountId,
+                        deviceID: response.deviceId, token: response.deviceToken, enableSync: false)
+                } catch {
+                    try? await api.sessionForEndpoint(endpoint, token: response.deviceToken).deleteDevice(id: response.deviceId)
                     throw error
                 }
-                // 先持久化 token，等用户确认保存恢复密钥后保持绑定。
-                config.deviceToken = response.deviceToken
-                config.accountID = response.accountId
-                config.deviceID = response.deviceId
                 config.syncCursor = 0
                 didCopyRecoveryKey = false
                 recoveryKeyToShow = response.recoveryKey
@@ -339,7 +339,12 @@ struct CloudSyncSettingsView: View {
               let endpoint = try? CloudAccountValidation.endpoint(serverInput) else { return }
         container.database.beginDataImport()
         defer { container.database.endDataImport() }
-        config.disconnect()
+        do {
+            try config.disconnect()
+        } catch {
+            banner = CloudAccountValidation.message(for: error)
+            return
+        }
         config.baseURL = endpoint
         config.isSyncEnabled = false
         config.lastSyncMessage = AppLocalization.string("服务器已保存，请连接账号")
@@ -354,15 +359,16 @@ struct CloudSyncSettingsView: View {
         banner = nil
         Task {
             do {
-                let api = RecoowAPIClient(config: config)
+                let endpoint = config.baseURL
+                let api = RecoowAPIClient(config: config).sessionForEndpoint(endpoint)
                 let response = try await api.pair(code: pairCodeInput)
-                do { try config.bindDataset(endpoint: config.baseURL, accountID: response.accountId) }
-                catch {
-                    try? await api.sessionForEndpoint(config.baseURL, token: response.deviceToken).deleteDevice(id: response.deviceId)
+                do {
+                    try config.installDeviceCredentials(endpoint: endpoint, accountID: response.accountId,
+                        deviceID: response.deviceId, token: response.deviceToken, enableSync: true)
+                } catch {
+                    try? await api.sessionForEndpoint(endpoint, token: response.deviceToken).deleteDevice(id: response.deviceId)
                     throw error
                 }
-                try config.installDeviceCredentials(endpoint: config.baseURL, accountID: response.accountId,
-                    deviceID: response.deviceId, token: response.deviceToken, enableSync: true)
                 Task { await container.syncEngine.enqueueScan() }
                 pairCodeInput = ""
                 banner = AppLocalization.string("连接成功，可返回账号与云同步查看状态")
@@ -380,15 +386,16 @@ struct CloudSyncSettingsView: View {
         banner = nil
         Task {
             do {
-                let api = RecoowAPIClient(config: config)
+                let endpoint = config.baseURL
+                let api = RecoowAPIClient(config: config).sessionForEndpoint(endpoint)
                 let response = try await api.recover(recoveryKey: recoveryKeyInput)
-                do { try config.bindDataset(endpoint: config.baseURL, accountID: response.accountId) }
-                catch {
-                    try? await api.sessionForEndpoint(config.baseURL, token: response.deviceToken).deleteDevice(id: response.deviceId)
+                do {
+                    try config.installDeviceCredentials(endpoint: endpoint, accountID: response.accountId,
+                        deviceID: response.deviceId, token: response.deviceToken, enableSync: true)
+                } catch {
+                    try? await api.sessionForEndpoint(endpoint, token: response.deviceToken).deleteDevice(id: response.deviceId)
                     throw error
                 }
-                try config.installDeviceCredentials(endpoint: config.baseURL, accountID: response.accountId,
-                    deviceID: response.deviceId, token: response.deviceToken, enableSync: true)
                 Task { await container.syncEngine.enqueueScan() }
                 recoveryKeyInput = ""
                 banner = AppLocalization.string("连接成功，可返回账号与云同步查看状态")

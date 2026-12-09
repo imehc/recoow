@@ -17,8 +17,17 @@ func NewSecret(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// NewDeviceToken 返回高熵载体令牌（128 位）。
+// NewDeviceToken 返回 32 字节随机数的无填充 Base64URL 编码。
 func NewDeviceToken() (string, error) { return NewSecret(32) }
+
+func ValidDeviceToken(token string) bool {
+	encoding := base64.RawURLEncoding.Strict()
+	if len(token) != encoding.EncodedLen(32) {
+		return false
+	}
+	decoded, err := encoding.DecodeString(token)
+	return err == nil && len(decoded) == 32
+}
 
 // NewRecoveryKey 返回便于抄写的恢复密钥，供设备丢失后重建主设备使用。
 func NewRecoveryKey() (string, error) {

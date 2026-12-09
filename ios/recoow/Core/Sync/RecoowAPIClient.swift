@@ -86,6 +86,7 @@ nonisolated struct CloudPushItem: @unchecked Sendable {
 nonisolated enum CloudAPIError: LocalizedError {
     case invalidURL
     case unconfigured
+    case invalidDeviceToken
     case badStatus(Int, String)
     case transport(String)
     case invalidResponse(String)
@@ -98,6 +99,8 @@ nonisolated enum CloudAPIError: LocalizedError {
             return AppLocalization.string("服务器地址无效")
         case .unconfigured:
             return AppLocalization.string("尚未配置服务器或设备令牌")
+        case .invalidDeviceToken:
+            return AppLocalization.string("设备凭据已失效，请重新登录。本机资料已保留。")
         case .badStatus(let code, let message):
             return AppLocalization.format("服务器返回 %d（%@）", code, message)
         case .transport(let detail):
@@ -117,8 +120,7 @@ final class RecoowAPIClient: @unchecked Sendable {
     private let session: URLSession
     private let deviceName: String
     private let localDeviceID: String
-    private var fixedBaseURL: String?
-    private var fixedToken: String?
+    private var fixedConnection: (endpoint: String, token: String?)?
 
     init(config: RecoowSyncConfig, session: URLSession = .shared) {
         self.config = config
@@ -128,17 +130,16 @@ final class RecoowAPIClient: @unchecked Sendable {
     }
 
     func frozenSession() -> RecoowAPIClient {
+        let connection = fixedConnection ?? config.deviceConnection
         let client = RecoowAPIClient(config: config, session: session)
-        client.fixedBaseURL = baseURL()
-        client.fixedToken = config.deviceToken
+        client.fixedConnection = connection
         return client
     }
 
     /// 在登录成功前使用独立地址，避免把当前设备凭据带到目标服务器。
     func sessionForEndpoint(_ endpoint: String, token: String? = nil) -> RecoowAPIClient {
         let client = RecoowAPIClient(config: config, session: session)
-        client.fixedBaseURL = endpoint
-        client.fixedToken = token
+        client.fixedConnection = (endpoint, token)
         return client
     }
 
@@ -179,46 +180,19 @@ final class RecoowAPIClient: @unchecked Sendable {
 
     /// 上传一批变更，服务端按基础版本进行三方合并并返回每条权威回执。
     func push(items: [CloudPushItem], generation: String = "") async throws -> CloudPushResponse {
-        guard config.isConfigured else { throw CloudAPIError.unconfigured }
         let payload: [String: Any] = ["items": items.map { Self.object(for: $0) }, "protocolVersion": 2, "generation": generation]
         let body = try JSONSerialization.data(withJSONObject: payload)
         let data = try await send(path: "/api/sync/mutations", method: "POST", body: body, auth: true)
         return try CloudSyncResponseDecoder.push(data, items: items)
     }
 
-    // MARK: - 同步
-
     /// 拉取自 cursor 以来的增量变更（服务端按版本升序返回）。
     func pull(cursor: Int64, limit: Int = 500) async throws -> CloudPullResult {
-        guard config.isConfigured else { throw CloudAPIError.unconfigured }
-        guard var components = URLComponents(string: baseURL()) else { throw CloudAPIError.invalidURL }
-        components.path = (components.path.isEmpty ? "" : components.path) + "/api/sync/changes"
-        components.queryItems = [
+        let query = [
             URLQueryItem(name: "cursor", value: "\(cursor)"),
             URLQueryItem(name: "limit", value: "\(limit)"),
         ]
-        guard let url = components.url else { throw CloudAPIError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        applySourceHeaders(to: &request)
-        request.timeoutInterval = 60
-        if let token = config.deviceToken, token.isEmpty == false {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw CloudAPIError.transport(error.localizedDescription)
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw CloudAPIError.transport(AppLocalization.string("无效的服务器响应"))
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw CloudAPIError.badStatus(http.statusCode, Self.errorMessage(from: data))
-        }
+        let data = try await send(path: "/api/sync/changes", method: "GET", body: nil, auth: true, query: query)
         return try CloudSyncResponseDecoder.pull(data, after: cursor)
     }
 
@@ -226,22 +200,23 @@ final class RecoowAPIClient: @unchecked Sendable {
 
     /// 查看本账号已绑定的设备列表（仅主设备可生成配对码）。
     func listDevices() async throws -> [CloudDevice] {
-        guard config.isConfigured else { throw CloudAPIError.unconfigured }
         let data = try await send(path: "/api/devices", method: "GET", body: nil, auth: true)
         return try decode(data, as: CloudDevicesResponse.self).devices
     }
 
     /// 主设备生成一次性配对码（供新设备加入）。
     func createPairingCode() async throws -> String {
-        guard config.isConfigured else { throw CloudAPIError.unconfigured }
         let data = try await send(path: "/api/device-pairing-codes", method: "POST", body: nil, auth: true)
         return try decode(data, as: CloudPairingCodeResponse.self).code
     }
 
     /// 吊销设备。主设备可吊销任意设备；非主设备只能吊销自己。
     func deleteDevice(id: String) async throws {
-        guard config.isConfigured else { throw CloudAPIError.unconfigured }
-        _ = try await send(path: "/api/devices/\(id)", method: "DELETE", body: nil, auth: true)
+        let client = frozenSession()
+        _ = try await client.send(path: "/api/devices/\(id)", method: "DELETE", body: nil, auth: true)
+        if id == config.deviceID, let connection = client.fixedConnection, let token = connection.token {
+            try config.invalidateDeviceToken(endpoint: connection.endpoint, token: token)
+        }
     }
 
     // MARK: - 底层
@@ -249,7 +224,10 @@ final class RecoowAPIClient: @unchecked Sendable {
     func send(path: String, method: String, body: Data?, auth: Bool,
               query: [URLQueryItem] = [], contentType: String = "application/json",
               validateResponse: (@Sendable (HTTPURLResponse) throws -> Void)? = nil) async throws -> Data {
-        guard var components = URLComponents(string: baseURL()) else {
+        let connection = fixedConnection ?? config.deviceConnection
+        let endpoint = connection.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard var components = URLComponents(string: endpoint) else {
             throw CloudAPIError.invalidURL
         }
         components.path = (components.path.isEmpty ? "" : components.path) + path
@@ -261,7 +239,8 @@ final class RecoowAPIClient: @unchecked Sendable {
         applySourceHeaders(to: &request)
         request.timeoutInterval = 60
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        if auth, let token = fixedToken ?? config.deviceToken, token.isEmpty == false {
+        if auth {
+            guard let token = connection.token, !token.isEmpty else { throw CloudAPIError.unconfigured }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -274,7 +253,13 @@ final class RecoowAPIClient: @unchecked Sendable {
                 throw CloudAPIError.transport(AppLocalization.string("无效的服务器响应"))
             }
             guard (200..<300).contains(http.statusCode) else {
-                let message = Self.errorMessage(from: data)
+                let failure = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if auth, http.statusCode == 401, http.url == url, failure?["code"] as? String == "device_token_invalid",
+                   let token = connection.token {
+                    try config.invalidateDeviceToken(endpoint: connection.endpoint, token: token)
+                    throw CloudAPIError.invalidDeviceToken
+                }
+                let message = failure?["error"] as? String ?? AppLocalization.string("未知错误")
                 throw CloudAPIError.badStatus(http.statusCode, message)
             }
             try validateResponse?(http)
@@ -306,14 +291,6 @@ final class RecoowAPIClient: @unchecked Sendable {
         request.setValue(localDeviceID, forHTTPHeaderField: "X-Recoow-Device-Id")
     }
 
-    private func baseURL() -> String {
-        var url = (fixedBaseURL ?? config.baseURL).trimmingCharacters(in: .whitespacesAndNewlines)
-        while url.hasSuffix("/") {
-            url.removeLast()
-        }
-        return url
-    }
-
     private func decode<T: Decodable>(_ data: Data) throws -> T {
         try JSONDecoder().decode(T.self, from: APIFields.data(data, legacy: false))
     }
@@ -338,15 +315,6 @@ final class RecoowAPIClient: @unchecked Sendable {
         object["expectedVersion"] = item.expectedVersion
         object["origin"] = item.origin
         return object
-    }
-
-    private static func errorMessage(from data: Data) -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let message = object["error"] as? String
-        else {
-            return AppLocalization.string("未知错误")
-        }
-        return message
     }
 
     static func currentDeviceName() -> String {
