@@ -3,6 +3,7 @@ import UserNotifications
 
 enum AppDataResetService {
     static func resetAllLocalData() throws {
+        try RecoowSyncConfig().disconnect()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
 

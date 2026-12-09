@@ -25,16 +25,14 @@ final class AccountCredentialsTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let config = RecoowSyncConfig(defaults: defaults)
-        config.baseURL = "https://example.com"
-        config.accountID = "original"
-        config.deviceToken = "device-token"
-        config.retainDatasetBinding()
-        config.deviceToken = nil
-        config.accountID = nil
+        defer { try? config.reset() }
+        try config.installDeviceCredentials(endpoint: "https://example.com", accountID: "original",
+            deviceID: "original-device", token: "device-token", enableSync: false)
+        try config.disconnect()
         XCTAssertNoThrow(try config.bindDataset(endpoint: "https://EXAMPLE.com/", accountID: "original"))
         XCTAssertThrowsError(try config.bindDataset(endpoint: "https://example.com", accountID: "other"))
         XCTAssertThrowsError(try config.bindDataset(endpoint: "https://other.example", accountID: "original"))
-        config.reset()
+        try config.reset()
         XCTAssertNoThrow(try config.bindDataset(endpoint: "https://example.com", accountID: "other"))
     }
 
@@ -43,13 +41,14 @@ final class AccountCredentialsTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let config = RecoowSyncConfig(defaults: defaults)
+        defer { try? config.reset() }
         try config.installDeviceCredentials(endpoint: "https://example.com/base", accountID: "original",
             deviceID: "old-device", token: "old-token", enableSync: true)
         let scope = config.connectionID + ":generation"
         config.activeScope = scope
         config.syncCursor = 42
         config.lastSyncedAt = Date(timeIntervalSince1970: 100)
-        config.disconnect()
+        try config.disconnect()
         XCTAssertFalse(config.isConfigured)
         XCTAssertEqual(config.syncCursor, 42)
         try config.installDeviceCredentials(endpoint: "https://EXAMPLE.com:443/base/", accountID: "original",
@@ -120,9 +119,9 @@ final class AccountCredentialsTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let config = RecoowSyncConfig(defaults: defaults)
-        config.baseURL = "https://original.example"
-        config.deviceToken = "original-device-token"
-        config.accountID = "original-account"
+        defer { try? config.reset() }
+        try config.installDeviceCredentials(endpoint: "https://original.example", accountID: "original-account",
+            deviceID: "original-device", token: "original-device-token", enableSync: false)
         let settings = URLSessionConfiguration.ephemeral
         settings.protocolClasses = [AccountCredentialsProtocol.self]
         let session = URLSession(configuration: settings)
@@ -144,6 +143,87 @@ final class AccountCredentialsTests: XCTestCase {
         XCTAssertEqual(config.deviceToken, "original-device-token")
         XCTAssertEqual(config.accountID, "original-account")
     }
+
+    func testLegacyTokenMigratesAndDisconnectRemovesKeychainItem() throws {
+        let suite = "account-legacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = RecoowSyncConfig(defaults: defaults)
+        defer { try? config.reset() }
+        config.baseURL = "https://example.com"
+        config.accountID = "original"
+        config.deviceID = "original-device"
+        config.isSyncEnabled = true
+        config.syncCursor = 37
+        defaults.set("old-token", forKey: "recoow.sync.deviceToken")
+
+        XCTAssertEqual(config.deviceToken, "old-token")
+        XCTAssertNil(defaults.object(forKey: "recoow.sync.deviceToken"))
+        let account = try XCTUnwrap(defaults.string(forKey: "recoow.sync.deviceTokenKeychainAccount"))
+        XCTAssertEqual(try SyncDeviceTokenKeychain.read(account: account), "old-token")
+        XCTAssertEqual(RecoowSyncConfig(defaults: defaults).deviceToken, "old-token")
+        XCTAssertTrue(config.isSyncEnabled)
+
+        try config.disconnect()
+        XCTAssertNil(try SyncDeviceTokenKeychain.read(account: account))
+        XCTAssertEqual(config.syncCursor, 37)
+        XCTAssertTrue(config.hasDatasetOwner)
+    }
+
+    func testOnlyConfirmedInvalidDeviceTokenClearsCurrentCredentials() async throws {
+        let suite = "account-revoked-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = RecoowSyncConfig(defaults: defaults)
+        defer { try? config.reset() }
+        let endpoint = "https://original.example"
+        try config.installDeviceCredentials(endpoint: endpoint, accountID: "original-account",
+            deviceID: "original-device", token: "old-token", enableSync: true)
+        config.syncCursor = 51
+        let settings = URLSessionConfiguration.ephemeral
+        settings.protocolClasses = [DeviceTokenRejectionProtocol.self]
+        let session = URLSession(configuration: settings)
+        defer { session.invalidateAndCancel() }
+        let client = RecoowAPIClient(config: config, session: session)
+        let previous = client.frozenSession()
+        try config.installDeviceCredentials(endpoint: endpoint, accountID: "original-account",
+            deviceID: "replacement-device", token: "replacement-token", enableSync: true)
+        do {
+            _ = try await previous.send(path: "/confirmed", method: "GET", body: nil, auth: true)
+            XCTFail("应报告旧令牌已撤销")
+        } catch CloudAPIError.invalidDeviceToken {}
+        do {
+            _ = try await client.send(path: "/ambiguous", method: "GET", body: nil, auth: true)
+            XCTFail("应报告请求被拒绝")
+        } catch CloudAPIError.badStatus(401, _) {}
+        XCTAssertEqual(config.deviceToken, "replacement-token")
+        XCTAssertTrue(config.isSyncEnabled)
+        do {
+            _ = try await client.send(path: "/confirmed", method: "GET", body: nil, auth: true)
+            XCTFail("应报告当前令牌已撤销")
+        } catch CloudAPIError.invalidDeviceToken {}
+        XCTAssertNil(config.deviceToken)
+        XCTAssertEqual(config.lastSyncState, "authentication")
+        XCTAssertEqual(config.syncCursor, 51)
+        XCTAssertTrue(config.hasDatasetOwner)
+        XCTAssertFalse(config.isSyncEnabled)
+    }
+}
+
+private final class DeviceTokenRejectionProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let message = url.path == "/confirmed"
+            ? #"{"error":"invalid or revoked token","code":"device_token_invalid"}"#
+            : #"{"error":"unauthorized"}"#
+        let response = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(message.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class AccountCredentialsProtocol: URLProtocol, @unchecked Sendable {

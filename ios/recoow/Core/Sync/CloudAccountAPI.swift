@@ -38,6 +38,7 @@ enum CloudAccountValidation {
     static func message(for error: Error) -> String {
         switch error {
         case is CloudAccountMismatch: return AppLocalization.string("本机数据属于其他账号，请先导出备份并重置本机数据")
+        case is SyncDeviceTokenKeychain.Failure, CloudAPIError.invalidDeviceToken: return error.localizedDescription
         case CloudAPIError.invalidURL: return AppLocalization.string("请输入有效的 HTTPS 服务器地址")
         case CloudAPIError.badStatus(400, _): return AppLocalization.string("请检查输入后重试")
         case CloudAPIError.badStatus(401, _): return AppLocalization.string("用户名、密码或恢复密钥无效，请核对后重试")

@@ -1,11 +1,13 @@
 import Foundation
 import CryptoKit
 
-/// 云同步（备份）配置。以 UserDefaults 持久化 baseURL、设备 token 等。
-/// UI 与同步引擎各自创建一份（读写同一套 key），避免全局单例。
+/// 云同步配置。设备令牌存入 Keychain，连接与同步状态存入 UserDefaults。
 nonisolated final class RecoowSyncConfig: @unchecked Sendable {
+    private static let credentialsLock = NSRecursiveLock()
     private let defaults: UserDefaults
     private let keyPrefix = "recoow.sync."
+    private var keychainAccountKey: String { keyPrefix + "deviceTokenKeychainAccount" }
+    private var legacyTokenKey: String { keyPrefix + "deviceToken" }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -76,13 +78,23 @@ nonisolated final class RecoowSyncConfig: @unchecked Sendable {
     }
 
     func bindDataset(endpoint: String, accountID: String) throws {
+        try Self.credentialsLock.withLock {
+            saveDatasetBinding(try validatedDatasetBinding(endpoint: endpoint, accountID: accountID))
+        }
+    }
+
+    private func validatedDatasetBinding(endpoint: String, accountID: String) throws -> (connection: String, backup: String) {
         let target = Self.connectionID(endpoint: endpoint, accountID: accountID)
         let targetBackup = Self.backupScope(endpoint: endpoint, accountID: accountID)
         let previous = datasetConnectionID
         if let previous, previous != target, backupAccountScope != targetBackup { throw CloudAccountMismatch() }
         if let owner = backupAccountScope, owner != targetBackup { throw CloudAccountMismatch() }
-        defaults.set(previous ?? target, forKey: keyPrefix + "datasetConnectionID")
-        defaults.set(targetBackup, forKey: keyPrefix + "backupAccountScope")
+        return (previous ?? target, targetBackup)
+    }
+
+    private func saveDatasetBinding(_ binding: (connection: String, backup: String)) {
+        defaults.set(binding.connection, forKey: keyPrefix + "datasetConnectionID")
+        defaults.set(binding.backup, forKey: keyPrefix + "backupAccountScope")
     }
 
     func adoptBackupAccountScope(_ scope: String) throws {
@@ -101,22 +113,46 @@ nonisolated final class RecoowSyncConfig: @unchecked Sendable {
 
     /// 设备凭据可以替换，数据集归属及其同步检查点不行。
     func installDeviceCredentials(endpoint: String, accountID: String, deviceID: String, token: String, enableSync: Bool) throws {
-        try bindDataset(endpoint: endpoint, accountID: accountID)
-        isSyncEnabled = false
-        baseURL = endpoint
-        self.accountID = accountID
-        self.deviceID = deviceID
-        deviceToken = token
-        lastSyncState = "waiting"
-        isSyncEnabled = enableSync && !needsCloudResetConfirmation
+        try Self.credentialsLock.withLock {
+            guard !token.isEmpty else { throw CloudAPIError.invalidResponse("missing device token") }
+            let binding = try validatedDatasetBinding(endpoint: endpoint, accountID: accountID)
+            try saveDeviceToken(token)
+            isSyncEnabled = false
+            saveDatasetBinding(binding)
+            baseURL = endpoint
+            self.accountID = accountID
+            self.deviceID = deviceID
+            lastSyncState = "waiting"
+            isSyncEnabled = enableSync && !needsCloudResetConfirmation
+        }
     }
 
-    func disconnect() {
-        retainDatasetBinding()
-        isSyncEnabled = false
-        deviceToken = nil
-        accountID = nil
-        deviceID = nil
+    func disconnect() throws {
+        try Self.credentialsLock.withLock {
+            retainDatasetBinding()
+            try removeDeviceToken()
+            isSyncEnabled = false
+            accountID = nil
+            deviceID = nil
+        }
+    }
+
+    func abandonUnconfirmedDevice() throws {
+        try Self.credentialsLock.withLock {
+            try disconnect()
+            discardUnconfirmedDatasetBinding()
+        }
+    }
+
+    func invalidateDeviceToken(endpoint: String, token: String) throws {
+        try Self.credentialsLock.withLock {
+            guard baseURL == endpoint, deviceToken == token else { return }
+            retainDatasetBinding()
+            lastSyncState = "authentication"
+            lastSyncMessage = AppLocalization.string("设备凭据已失效，请重新登录。本机资料已保留。")
+            isSyncEnabled = false
+            try removeDeviceToken()
+        }
     }
 
     var needsCloudResetConfirmation: Bool {
@@ -151,15 +187,37 @@ nonisolated final class RecoowSyncConfig: @unchecked Sendable {
         set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: keyPrefix + "baseURL") }
     }
 
-    var deviceToken: String? {
-        get { defaults.string(forKey: keyPrefix + "deviceToken") }
-        set {
-            if let newValue, newValue.isEmpty == false {
-                defaults.set(newValue, forKey: keyPrefix + "deviceToken")
-            } else {
-                defaults.removeObject(forKey: keyPrefix + "deviceToken")
-            }
+    var deviceToken: String? { Self.credentialsLock.withLock { try? readDeviceToken() } }
+
+    var deviceConnection: (endpoint: String, token: String?) {
+        Self.credentialsLock.withLock { (baseURL, try? readDeviceToken()) }
+    }
+
+    private func readDeviceToken() throws -> String? {
+        if let account = defaults.string(forKey: keychainAccountKey),
+           let token = try SyncDeviceTokenKeychain.read(account: account) {
+            if defaults.object(forKey: legacyTokenKey) != nil { defaults.removeObject(forKey: legacyTokenKey) }
+            return token
         }
+        guard let legacy = defaults.string(forKey: legacyTokenKey), !legacy.isEmpty else { return nil }
+        // 钥匙串在首次解锁前可能不可用。写入成功后才删除旧值，下次读取可继续迁移。
+        try saveDeviceToken(legacy)
+        return legacy
+    }
+
+    private func saveDeviceToken(_ token: String) throws {
+        let account = defaults.string(forKey: keychainAccountKey) ?? UUID().uuidString
+        try SyncDeviceTokenKeychain.write(token, account: account)
+        defaults.set(account, forKey: keychainAccountKey)
+        defaults.removeObject(forKey: legacyTokenKey)
+    }
+
+    private func removeDeviceToken() throws {
+        if let account = defaults.string(forKey: keychainAccountKey) {
+            try SyncDeviceTokenKeychain.remove(account: account)
+            defaults.removeObject(forKey: keychainAccountKey)
+        }
+        defaults.removeObject(forKey: legacyTokenKey)
     }
 
     var accountID: String? {
@@ -204,9 +262,12 @@ nonisolated final class RecoowSyncConfig: @unchecked Sendable {
     }
 
     /// 仅随全部本机数据重置使用；断开连接须保留数据归属。
-    func reset() {
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
-            defaults.removeObject(forKey: key)
+    func reset() throws {
+        try Self.credentialsLock.withLock {
+            try removeDeviceToken()
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+                defaults.removeObject(forKey: key)
+            }
         }
     }
 

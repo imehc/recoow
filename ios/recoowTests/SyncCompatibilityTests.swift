@@ -13,9 +13,8 @@ final class SyncCompatibilityTests: XCTestCase {
         let config = RecoowSyncConfig(defaults: defaults)
         let host = name + ".example"
         if configured {
-            config.baseURL = "https://" + host
-            config.accountID = "account"
-            config.deviceToken = "test-token"
+            try config.installDeviceCredentials(endpoint: "https://" + host, accountID: "account",
+                deviceID: "device", token: "test-token", enableSync: false)
         }
         config.isSyncEnabled = true
         CompatibilityProtocol.set(mode, host: host)
@@ -29,6 +28,7 @@ final class SyncCompatibilityTests: XCTestCase {
         addTeardownBlock {
             await engine.cancelScan()
             session.invalidateAndCancel()
+            try config.reset()
             defaults.removePersistentDomain(forName: name)
         }
         return (engine, config, database, host)
@@ -161,7 +161,9 @@ final class SyncCompatibilityTests: XCTestCase {
         CompatibilityProtocol.hold(host, started: started)
         let check = Task { await engine.refreshCompatibilityIfPaused() }
         await fulfillment(of: [started], timeout: 5)
-        config.deviceToken = "replacement-token"
+        try config.installDeviceCredentials(endpoint: config.baseURL, accountID: "account",
+            deviceID: "replacement-device", token: "replacement-token", enableSync: false)
+        config.lastSyncState = "incompatible"
         config.lastSyncMessage = "新连接的暂停原因"
         XCTAssertTrue(CompatibilityProtocol.resume(host))
         await check.value
