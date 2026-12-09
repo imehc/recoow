@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/device-pairings", s.handlePair)
 
 	mux.Handle("PUT /api/devices/current/profile", s.authRequired(http.HandlerFunc(s.handleDeviceProfile)))
+	mux.Handle("PUT /api/devices/current/token", s.authRequired(http.HandlerFunc(s.handleRotateDeviceToken)))
 	mux.Handle("GET /api/devices", s.authRequired(http.HandlerFunc(s.handleListDevices)))
 	mux.Handle("POST /api/device-pairing-codes", s.authRequired(s.ownerOnly(http.HandlerFunc(s.handleCreatePairingCode))))
 	mux.Handle("DELETE /api/devices/{id}", s.authRequired(http.HandlerFunc(s.handleDeleteDevice)))
@@ -137,13 +138,28 @@ func (s *Server) authRequired(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "invalid origin")
 			return
 		}
-		d, err := s.auth.Authorize(token)
+		var d domain.Device
 		var session domain.Session
-		if err != nil {
+		var err error
+		bearer := bearerToken(r) != ""
+		if bearer {
+			d, err = s.auth.Authorize(token)
+		}
+		if !bearer || errors.Is(err, domain.ErrNotFound) {
 			d, session, err = s.identity.AuthorizeSession(token)
 		}
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid or revoked token")
+			w.Header().Set("Cache-Control", "no-store")
+			switch {
+			case errors.Is(err, domain.ErrNotFound) && bearer:
+				writeJSON(w, http.StatusUnauthorized, map[string]string{
+					"error": "invalid or revoked token", "code": "device_token_invalid",
+				})
+			case errors.Is(err, domain.ErrNotFound), errors.Is(err, service.ErrUnauthorized):
+				writeError(w, http.StatusUnauthorized, "invalid or revoked token")
+			default:
+				writeError(w, http.StatusServiceUnavailable, "credential verification unavailable")
+			}
 			return
 		}
 		if fields, ok := r.Context().Value(requestLogKey).(*requestLogFields); ok {

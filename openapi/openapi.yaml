@@ -172,6 +172,54 @@ paths:
           description: 无效资料
         '401':
           description: 未鉴权
+  /api/devices/current/token:
+    put:
+      operationId: rotateCurrentDeviceToken
+      summary: 轮换当前设备令牌
+      description: 仅接受长期设备凭据。新令牌须在客户端安全生成并暂存；成功后旧令牌失效，设备身份保留。响应丢失时用新令牌重试相同请求即可确认。
+      tags:
+        - Management
+      security:
+        - deviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceTokenRotationRequest'
+      responses:
+        '204':
+          description: 新令牌已生效
+        '400':
+          description: 新令牌格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效或已失效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Web 会话无权轮换设备令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 设备凭据已并发修改，或新令牌被占用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 暂时无法验证当前凭据，可以重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/devices:
     get:
       operationId: listDevices
@@ -9593,8 +9641,23 @@ components:
         error:
           type: string
           description: 错误信息
+        code:
+          type: string
+          description: 稳定的错误代码。device_token_invalid 表示服务端确认 Bearer 凭据无法匹配设备或有效会话，可丢弃本地设备令牌。
       required:
         - error
+    DeviceTokenRotationRequest:
+      type: object
+      required:
+        - device_token
+      properties:
+        device_token:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          x-recoow-legacy-name: deviceToken
+          description: 使用密码学随机数生成的 32 字节，按无填充 Base64URL 编码。服务端仅保存哈希。
     AccountInitRequest:
       type: object
       properties:

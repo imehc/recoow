@@ -63,6 +63,7 @@ Web 会话和非主设备不能访问授权设置；主设备可在 iOS、Androi
 | `POST /api/accounts`、`POST /api/account-recoveries`          | 设备初始化、恢复账号                                     |
 | `POST /api/device-pairing-codes`、`POST /api/device-pairings` | 创建、原子消费配对码                                     |
 | `GET /api/devices`、`DELETE /api/devices/{id}`                | 管理本账号设备                                           |
+| `PUT /api/devices/current/token`                               | 轮换当前设备的长期令牌并保留设备身份                     |
 | `POST /api/users`、`POST /api/users/me/credentials`           | 密码账号注册、原账号绑定                                 |
 | `POST /api/device-logins`、`POST /api/password-resets`        | 密码登录设备、恢复密钥重设密码                           |
 | `POST /api/sessions`、`DELETE /api/sessions/current`          | 登录、退出                                               |
@@ -79,6 +80,8 @@ Web 会话和非主设备不能访问授权设置；主设备可在 iOS、Androi
 | `PUT/GET/HEAD/DELETE /api/media/objects/{key}`                | 媒体传输                                                 |
 
 实体资源名采用连字符，例如 `diary-tags`、`stored-value-accounts`。鉴权后的账号由服务端解析，请求不能指定数据归属。
+
+轮换设备令牌时，调用方生成并安全暂存 32 字节的随机值，按无填充 Base64URL 编码后通过 `device_token` 提交，使用当前设备令牌鉴权。成功返回 204，服务端原子替换哈希，旧令牌无法用于后续请求。遇到超时，可用新令牌提交同一请求确认结果。若新令牌尚未生效，可用旧令牌重试。Web 会话无权调用此接口。鉴权确认 Bearer 凭据失效时返回 401 与 `device_token_invalid`，查询故障返回 503。
 
 版本接口返回 `version` 和 `commit`，使用 `Cache-Control: no-store` 避免部署后读到旧版本。发布版本与同步协议、数据表版本分别维护；客户端判断同步兼容性仍使用已鉴权的 `/api/sync/capabilities`。
 

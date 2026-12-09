@@ -189,6 +189,15 @@ func (s *postgresStore) CreateDevice(accountID, name string, tokenHash []byte, o
 func (s *postgresStore) GetDeviceByTokenHash(hash []byte) (domain.Device, error) {
 	return deviceModel(sqlgen.New(s.db.DB).GetDeviceByTokenHash(s.ctx, hexHash(hash)))
 }
+func (s *postgresStore) RotateDeviceToken(deviceID string, currentHash, nextHash []byte) error {
+	count, err := sqlgen.New(s.db.DB).RotateDeviceToken(s.ctx, sqlgen.RotateDeviceTokenParams{
+		ID: deviceID, CurrentHash: hexHash(currentHash), NextHash: hexHash(nextHash),
+	})
+	if err == nil && count == 0 {
+		return domain.ErrConflict
+	}
+	return identityError(err)
+}
 func (s *postgresStore) GetDevice(id string) (domain.Device, error) {
 	return deviceModel(sqlgen.New(s.db.DB).GetDevice(s.ctx, id))
 }

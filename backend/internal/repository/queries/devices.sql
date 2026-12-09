@@ -21,3 +21,7 @@ UPDATE devices SET last_seen_at = sqlc.arg(last_seen_at) WHERE id = sqlc.arg(id)
 -- name: UpdateDeviceProfile :execrows
 UPDATE devices SET profile = sqlc.narg(profile), name = CASE WHEN sqlc.arg(name)::text = '' THEN name ELSE sqlc.arg(name)::text END
 WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id);
+
+-- name: RotateDeviceToken :execrows
+UPDATE devices SET token_hash = sqlc.arg(next_hash)
+WHERE id = sqlc.arg(id) AND token_hash = sqlc.arg(current_hash);
