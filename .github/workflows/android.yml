@@ -60,6 +60,9 @@ jobs:
 
   device:
     runs-on: ubuntu-24.04
+    # 模拟器测试曾出现 Compose 无超时 idle 等待导致的挂起（一处测试停住 68 分钟）。
+    # 正常耗时约 10 分钟，40 分钟足够覆盖冷缓存，超过即判失败而不是占用 runner 到默认 6 小时。
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:17-alpine
