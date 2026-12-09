@@ -87,7 +87,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
     private suspend fun deviceOperation(block: suspend (Credentials, SyncApi) -> Unit) = withContext(Dispatchers.IO) { mutex.withLock {
         mutableState.update { it.copy(running = true, problem = null) }
         try { val connection = requireNotNull(credentials.load()); block(connection, apiProvider.create(connection.endpoint, connection.token)) }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { mutableState.update { it.copy(problem = problem(e)) } }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { reportFailure(e) }
         finally { mutableState.update { it.copy(running = false) } }
     } }
 
@@ -106,7 +106,14 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             } ?: return@withContext
             val (connection, databaseToken, revision) = candidate
             // 暂停期间只读能力接口，不注册设备、不建立同步目标，也不恢复自动同步。
-            readCapabilities(apiProvider.create(connection.endpoint, connection.token), connection)
+            try {
+                readCapabilities(apiProvider.create(connection.endpoint, connection.token), connection)
+            } catch (error: SyncHttpException) {
+                if (error.deviceTokenInvalid) mutex.withLock {
+                    if (credentials.load() == connection) clearConnection(invalidated = true)
+                }
+                return@withContext
+            }
             currentCoroutineContext().ensureActive()
             mutex.withLock {
                 if (disabling || credentials.load() != connection || compatibilityRevision != revision || preferences.enabled(connection) ||
@@ -128,6 +135,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             mutableAccountState.value = AccountSecurityState()
         }
         val pending = pendingCredentials.load()
+        val reconnectEndpoint = if (connection == null) preferences.reconnectEndpoint else null
         val current = session ?: connection?.let { candidate ->
             store.host.access { db ->
                 db.records().activeScope()?.let { scope -> db.records().target(scope)?.takeIf { it.connectionId == candidate.connectionId }
@@ -143,8 +151,12 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         mutableState.update { it.copy(loaded = true, connection = connection?.let { c -> SyncConnection(c.endpoint, c.account, c.serverDevice, c.canPair) },
             pending = counts[0], waitingRows = counts[1], pendingMedia = counts[2], notificationJobs = counts[3], conflicts = conflicts,
             enabled = connection?.let(preferences::enabled) == true, lastSuccessAt = connection?.let(preferences::lastSuccess),
-            problem = if (connection?.let(preferences::compatibilityPaused) == true) SyncProblem.INCOMPATIBLE else it.problem,
-            recoveryKey = pending?.recoveryKey ?: connection?.recoveryKey) }
+            problem = when {
+                connection?.let(preferences::compatibilityPaused) == true -> SyncProblem.INCOMPATIBLE
+                reconnectEndpoint != null && it.problem == null -> SyncProblem.AUTHENTICATION
+                else -> it.problem
+            },
+            recoveryKey = pending?.recoveryKey ?: connection?.recoveryKey, reconnectEndpoint = reconnectEndpoint) }
     }
 
     override suspend fun connect(endpoint: String, method: ConnectionMethod, secret: String, deviceName: String, username: String) =
@@ -185,6 +197,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
                 credentials.save(candidate)
                 issued = null
                 pendingCredentials.save(null)
+                preferences.reconnectEndpoint = null
                 refreshState()
                 if (resetRequired) mutableState.update { it.copy(problem = SyncProblem.RESET) }
             } catch (cancelled: CancellationException) { throw cancelled
@@ -210,12 +223,17 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
     } }
 
     /** 本地退出登录会保留同一账户的数据集绑定与待提交编辑。 */
-    private fun clearConnection() {
-        credentials.load()?.let { preferences.setEnabled(it, false) }
-        credentials.save(null); pendingCredentials.save(null)
+    private fun clearConnection(invalidated: Boolean = false) {
+        val connection = credentials.load()
+        credentials.save(null)
+        pendingCredentials.save(null)
+        val reconnectEndpoint = connection?.endpoint?.takeIf { invalidated }
         accountConnectionId = null
         mutableAccountState.value = AccountSecurityState(loaded = true)
-        mutableState.value = SyncState(loaded = true)
+        mutableState.value = SyncState(loaded = true, reconnectEndpoint = reconnectEndpoint,
+            problem = if (invalidated) SyncProblem.AUTHENTICATION else null)
+        connection?.let { preferences.setEnabled(it, false) }
+        preferences.reconnectEndpoint = reconnectEndpoint
     }
 
     override suspend fun confirmCloudReset() = withContext(Dispatchers.IO) { mutex.withLock {
@@ -226,7 +244,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             mutableState.update { it.copy(problem = null) }
             refreshState()
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { mutableState.update { it.copy(problem = problem(error)) } }
+        catch (error: Exception) { reportFailure(error) }
     } }
 
     override suspend fun refreshAccount() = accountOperation { connection ->
@@ -295,6 +313,10 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
+            if (error is SyncHttpException && error.deviceTokenInvalid) {
+                clearConnection(invalidated = true)
+                return@withLock
+            }
             val failure = when (error) {
                 is SyncHttpException -> when (error.status) {
                     400 -> AccountProblem.PASSWORD
@@ -334,7 +356,7 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             require(code.matches(Regex("[0-9]{10}")))
             mutableState.update { it.copy(pairingCode = code) }
         } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: Exception) { mutableState.update { it.copy(problem = problem(error)) }
+        } catch (error: Exception) { reportFailure(error)
         } finally { mutableState.update { it.copy(running = false) } }
     } }
     override suspend fun dismissPairingCode() { mutableState.update { it.copy(pairingCode = null) } }
@@ -376,7 +398,10 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
                     if (receipts.none { it.status in setOf("applied", "duplicate", "conflict") }) break
                 }
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) { outboundProblem = error }
+            } catch (error: Exception) {
+                if (error is SyncHttpException && error.deviceTokenInvalid) throw error
+                outboundProblem = error
+            }
             // 冲突、非法的上行数据和上传失败都不能阻塞下行变更。
             mutableState.update { it.copy(stage = SyncStage.DOWNLOADING) }
             receivePages(session, api, caps, bootstrapOnly = false)
@@ -391,6 +416,10 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             success
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (error: Exception) {
+            if (error is SyncHttpException && error.deviceTokenInvalid) {
+                clearConnection(invalidated = true)
+                return@withContext false
+            }
             mutableState.update { it.copy(problem = problem(error)) }
             if (error is CloudResetConfirmationRequired || error is SyncHttpException && error.status == 401) {
                 credentials.load()?.let { preferences.setEnabled(it, false) }
@@ -407,7 +436,9 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
                 catch (_: CloudResetConfirmationRequired) {
                     credentials.load()?.let { preferences.setEnabled(it, false) }
                     mutableState.update { it.copy(enabled = false, problem = SyncProblem.RESET) }
-                } catch (_: Exception) { /* The session was replaced. */ }
+                } catch (retryError: Exception) {
+                    if (retryError is SyncHttpException && retryError.deviceTokenInvalid) clearConnection(invalidated = true)
+                }
             }
             false
         } finally {
@@ -499,8 +530,13 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
             refreshState(session)
             mutableState.update { it.copy(problem = null) }
         } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: Exception) { mutableState.update { it.copy(problem = problem(error)) } }
+        } catch (error: Exception) { reportFailure(error) }
     } }
+
+    private fun reportFailure(error: Exception) {
+        if (error is SyncHttpException && error.deviceTokenInvalid) clearConnection(invalidated = true)
+        else mutableState.update { it.copy(problem = problem(error)) }
+    }
 
     private fun problem(error: Exception): SyncProblem = when (error) {
         is AccountReplacementRequired -> SyncProblem.ACCOUNT_REPLACEMENT

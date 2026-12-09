@@ -19,7 +19,7 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.http.*
 
-class SyncHttpException(val status: Int, val resetRequired: Boolean = false) : IOException("HTTP $status")
+class SyncHttpException(val status: Int, val resetRequired: Boolean = false, val deviceTokenInvalid: Boolean = false) : IOException("HTTP $status")
 class SyncEndpointException : IllegalArgumentException("Invalid server address")
 
 /** 不使用全局凭据或可变拦截器：一个 API 实例只属于一条连接。 */
@@ -144,7 +144,11 @@ class SyncApiFactory(private val allowLocalHttp: Boolean = false, private val pr
     private fun failure(response: Response<*>): Nothing {
         // 响应体可能含凭据或用户记录，绝不能输出到日志或界面。
         val error = response.errorBody()?.use { it.byteStream().readBytesLimited(4096).decodeToString() }
-        throw SyncHttpException(response.code(), response.code() == 409 && error?.contains("reset_required") == true)
+        val status = response.code()
+        val deviceTokenInvalid = status == 401 && response.raw().request.header("Authorization")?.startsWith("Bearer ") == true &&
+            runCatching { Json.parseToJsonElement(error.orEmpty()).jsonObject["code"]?.jsonPrimitive?.content }
+                .getOrNull() == "device_token_invalid"
+        throw SyncHttpException(status, status == 409 && error?.contains("reset_required") == true, deviceTokenInvalid)
     }
 
     private fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {

@@ -38,10 +38,11 @@ class SyncIntegrationTest {
     }
     private class TestSyncPreferences : SyncPreferences {
         var failWrite = false
+        override var reconnectEndpoint: String? = null
         private val values = mutableMapOf<String, Boolean>()
         private val success = mutableMapOf<String, Long>()
         private val incompatible = mutableSetOf<String>()
-        override fun clear() { values.clear(); success.clear(); incompatible.clear() }
+        override fun clear() { values.clear(); success.clear(); incompatible.clear(); reconnectEndpoint = null }
         private fun key(c: Credentials) = c.endpoint + "|" + c.account
         override fun enabled(connection: Credentials) = values[key(connection)] ?: false
         override fun setEnabled(connection: Credentials, value: Boolean) { check(!failWrite); values[key(connection)] = value; incompatible.remove(key(connection)) }
@@ -80,6 +81,8 @@ class SyncIntegrationTest {
             when (mode) {
                 "offline" -> throw IOException("Offline")
                 "unavailable" -> throw SyncHttpException(503)
+                "unauthorized" -> throw SyncHttpException(401)
+                "device-token-invalid" -> throw SyncHttpException(401, deviceTokenInvalid = true)
                 "malformed" -> return "{}".encodeToByteArray()
             }
             return buildJsonObject {
@@ -157,6 +160,40 @@ class SyncIntegrationTest {
         assertTrue(client.engine.state.value.enabled)
         assertNull(client.engine.state.value.problem)
         assertNotNull(client.engine.state.value.lastSuccessAt)
+    }
+
+    @Test fun explicitDeviceTokenRejectionClearsCredentialAndKeepsLocalDataset() = runBlocking {
+        val server = CompatibilityServer()
+        val preferences = TestSyncPreferences()
+        val client = client(server, preferences = preferences)
+        val connection = Credentials("connection", "https://sync.example/", "account", "device", "token")
+        client.vault.save(connection)
+        val session = client.store.prepare(connection, Capabilities("account", "generation", 0, 0, 100, 500, 10485760))
+        client.records.save(listOf(RecordChange("diary_tags", "offline", """{"name":"offline"}""", timestamp, client.vault.localDeviceId)))
+        val pending = client.host.access { it.records().outbox(session.scope) }
+        assertTrue(pending.isNotEmpty())
+
+        server.mode = "unauthorized"
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        assertEquals(connection, client.vault.load())
+        assertNull(preferences.reconnectEndpoint)
+
+        server.mode = "device-token-invalid"
+        client.engine.setEnabled(true)
+        assertFalse(client.engine.sync())
+        client.engine.refresh()
+        assertNull(client.vault.load())
+        assertNull(client.engine.state.value.connection)
+        assertFalse(client.engine.state.value.enabled)
+        assertEquals(SyncProblem.AUTHENTICATION, client.engine.state.value.problem)
+        assertEquals(connection.endpoint, client.engine.state.value.reconnectEndpoint)
+        assertEquals(connection.endpoint, preferences.reconnectEndpoint)
+        assertNotNull(client.records.find("diary_tags", "offline"))
+        client.host.access { db ->
+            assertEquals(session.scope, db.records().activeScope())
+            assertEquals(pending, db.records().outbox(session.scope))
+        }
     }
 
     @Test fun pausedCompatibilityRecoveryOnlyReadsCapabilitiesAndKeepsLocalState() = runBlocking {
@@ -1092,6 +1129,8 @@ class SyncIntegrationTest {
         paired.engine.setEnabled(true)
         assertFalse(paired.engine.sync()); assertEquals(SyncProblem.AUTHENTICATION, paired.engine.state.value.problem)
         assertFalse(paired.engine.state.value.enabled)
+        assertNull(paired.vault.load())
+        assertEquals(factory.endpoint(base), paired.engine.state.value.reconnectEndpoint)
     }
 
     @Test fun reconnectEnablesSyncAndKeepsDatasetConnection() = runBlocking {

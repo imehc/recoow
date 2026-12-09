@@ -31,6 +31,7 @@
     <string name="sync_account">Account: %1$s</string>
     <string name="sync_counts">Pending records: %1$d · Conflicts: %2$d · Attachments: %3$d</string>
     <string name="sync_error_auth">Credentials were rejected. Check the pairing code, recovery key or server permissions.</string>
+    <string name="sync_error_device_token_invalid">This device’s access expired or was revoked. Sign in again to resume sync.</string>
     <string name="sync_error_contract">This server or response is incompatible. Update the client and server before retrying.</string>
     <string name="sync_error_endpoint">Enter a full HTTPS server address without login details, query parameters or fragments.</string>
     <string name="sync_error_storage">Local data could not be read or safely backed up. Free some storage and retry.</string>
@@ -49,6 +50,8 @@
     <string name="sync_use_remote">Use cloud values for conflicts</string>
     <string name="sync_recovery_detail">Save this key somewhere secure. You need it to recover the account if all paired devices are lost.</string>
     <string name="sync_recovery_saved">I have saved the key</string>
+    <string name="sync_recovery_show">Show recovery key</string>
+    <string name="sync_recovery_later">Later</string>
     <string name="sync_conflict_status">Device: %1$s · Server: %2$s</string>
     <string name="sync_deleted">Deleted</string>
     <string name="sync_retained">Retained</string>
@@ -57,6 +60,10 @@
     <string name="sync_conflict_metadata">The versions differ in attachments or update details.</string>
     <string name="sync_pair_device">Pair another device</string>
     <string name="sync_pair_detail">Enter this single-use code on another device using the same server address. Generate a new code if it expires.</string>
+    <string name="sync_pair_show">Show pairing code</string>
+    <string name="sync_copy_credential">Copy</string>
+    <string name="device_auth_screen_lock">Set a screen lock in Android settings to continue.</string>
+    <string name="device_auth_failed">Device authentication failed. Try again.</string>
     <string name="sync_close">Close</string>
     <string name="media_library">Asset library</string>
     <string-array name="home_tool_names"><item>Bills</item><item>Check-ins</item><item>Diary</item><item>Food journal</item><item>Decision maker</item><item>Item locator</item><item>Anniversaries</item><item>Location tracker</item></string-array>

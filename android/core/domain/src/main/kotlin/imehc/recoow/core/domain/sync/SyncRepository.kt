@@ -16,7 +16,7 @@ data class SyncState(val loaded: Boolean = false, val connection: SyncConnection
     val pendingMedia: Int = 0, val notificationJobs: Int = 0, val problem: SyncProblem? = null,
     val recoveryKey: String? = null, val pairingCode: String? = null,
     val enabled: Boolean = false, val lastSuccessAt: Long? = null, val stage: SyncStage = SyncStage.IDLE,
-    val devices: List<SyncDevice> = emptyList())
+    val devices: List<SyncDevice> = emptyList(), val reconnectEndpoint: String? = null)
 
 interface SyncRepository {
     /** 本地数据集原子操作期间，禁止网络写入。 */

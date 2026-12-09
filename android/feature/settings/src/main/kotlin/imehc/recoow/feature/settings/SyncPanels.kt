@@ -1,5 +1,7 @@
 package imehc.recoow.feature.settings
 
+import android.content.ClipData
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -7,14 +9,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import imehc.recoow.core.designsystem.*
 import imehc.recoow.core.designsystem.R as DesignR
 import imehc.recoow.core.domain.sync.*
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 @Composable internal fun syncStatusText(state: SyncState): String = stringResource(when {
     state.synchronizing -> R.string.account_sync_running
@@ -137,11 +146,74 @@ import java.time.Instant
     }
 }
 
-@Composable internal fun SyncCredentialDialogs(state: SyncState, onRecoverySaved: () -> Unit, onDismissPair: () -> Unit) {
-    state.recoveryKey?.let { key -> AlertDialog(onDismissRequest = {}, title = { Text(stringResource(R.string.sync_recovery_key)) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(stringResource(R.string.sync_recovery_detail)); SelectionContainer { Text(key) } } },
-        confirmButton = { TextButton(onClick = onRecoverySaved) { Text(stringResource(R.string.sync_recovery_saved)) } }) }
-    state.pairingCode?.let { code -> AlertDialog(onDismissRequest = onDismissPair, title = { Text(stringResource(R.string.sync_pairing_code)) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(stringResource(R.string.sync_pair_detail)); SelectionContainer { Text(code, style = MaterialTheme.typography.bodyLarge) } } },
-        confirmButton = { TextButton(onClick = onDismissPair) { Text(stringResource(R.string.sync_close)) } }) }
+@Composable internal fun SyncCredentialDialogs(state: SyncState, onRecoverySaved: () -> Unit, onDismissPair: () -> Unit,
+    authenticate: DeviceAuthentication, pairingAuthorized: Boolean = false): (() -> Unit)? {
+    val recovery = state.recoveryKey
+    val pairing = state.pairingCode
+    var recoveryPostponed by rememberSaveable(recovery != null) { mutableStateOf(false) }
+    var recoveryVisible by remember(recovery) { mutableStateOf(false) }
+    var pairingVisible by remember(pairing) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        recoveryVisible = false
+        pairingVisible = false
+    }
+    if (recovery != null && !recoveryPostponed) {
+        val title = stringResource(R.string.sync_recovery_key)
+        AlertDialog(onDismissRequest = { recoveryPostponed = true; recoveryVisible = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.sync_recovery_detail))
+                    if (recoveryVisible) CredentialValue(title, recovery)
+                }
+            },
+            confirmButton = {
+                if (recoveryVisible) TextButton(onClick = onRecoverySaved) { Text(stringResource(R.string.sync_recovery_saved)) }
+                else TextButton(onClick = { authenticate.verify(title) { recoveryVisible = true } }) {
+                    Text(stringResource(R.string.sync_recovery_show))
+                }
+            },
+            dismissButton = { TextButton(onClick = { recoveryPostponed = true; recoveryVisible = false }) {
+                Text(stringResource(R.string.sync_recovery_later))
+            } })
+    } else if (pairing != null) {
+        val title = stringResource(R.string.sync_pairing_code)
+        val visible = pairingAuthorized || pairingVisible
+        AlertDialog(onDismissRequest = onDismissPair,
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.sync_pair_detail))
+                    if (visible) CredentialValue(title, pairing)
+                }
+            },
+            confirmButton = {
+                if (visible) TextButton(onClick = onDismissPair) { Text(stringResource(R.string.sync_close)) }
+                else TextButton(onClick = { authenticate.verify(title) { pairingVisible = true } }) {
+                    Text(stringResource(R.string.sync_pair_show))
+                }
+            },
+            dismissButton = if (visible) null else ({ TextButton(onClick = onDismissPair) { Text(stringResource(R.string.sync_close)) } }))
+    }
+    return if (recovery != null && recoveryPostponed) ({ recoveryPostponed = false }) else null
+}
+
+@Composable private fun CredentialValue(label: String, value: String) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(value) { mutableStateOf(false) }
+    Text(value, style = MaterialTheme.typography.bodyLarge)
+    TextButton(onClick = {
+        scope.launch {
+            val clip = ClipData.newPlainText(label, value)
+            // 标记敏感剪贴板内容，避免系统在复制时预览密钥。
+            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            clipboard.setClipEntry(ClipEntry(clip))
+            copied = true
+        }
+    }) {
+        Text(stringResource(if (copied) R.string.account_copied else R.string.sync_copy_credential))
+    }
 }

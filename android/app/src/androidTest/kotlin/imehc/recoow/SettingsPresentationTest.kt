@@ -1,7 +1,10 @@
 package imehc.recoow
 
+import android.app.KeyguardManager
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -41,15 +45,28 @@ class SettingsPresentationTest {
         var account by mutableStateOf(AccountSecurityState(loaded = true, supported = true, username = "合成示例", webEditing = false))
         var connection by mutableStateOf(sync)
         var requested: Boolean? = null
+        var verified: (() -> Unit)? = null
         compose.setContent { RecoowTheme { AccountSecurityScreen(account, connection, {}, {}, {}, {}, {}, { _, _ -> },
-            { _, _, _ -> }, {}, {}, {}, {}, onWebEditing = { requested = it; account = account.copy(busy = true) }) } }
+            { _, _, _ -> }, {}, {}, {}, {}, onWebEditing = { requested = it; account = account.copy(busy = true) },
+            deviceAuthentication = DeviceAuthentication { _, onVerified -> verified = onVerified }) } }
         row("account_web_access").assertIsOff().performClick()
-        compose.runOnIdle { assertEquals(true, requested) }
+        compose.runOnIdle {
+            assertNull(requested)
+            requireNotNull(verified).invoke()
+            verified = null
+            assertEquals(true, requested)
+        }
         row("account_web_access").assertIsOff().assertIsNotEnabled()
         capture("web-access-saving.png")
         compose.runOnIdle { account = account.copy(busy = false, webEditing = true, result = AccountResult.WEB_ACCESS_UPDATED) }
         row("account_web_access").assertIsOn().assertIsEnabled()
         capture("web-access-enabled.png")
+        row("account_web_access").performClick()
+        compose.runOnIdle {
+            assertEquals(false, requested)
+            assertNull(verified)
+            account = account.copy(busy = false)
+        }
         compose.runOnIdle { account = account.copy(problem = AccountProblem.CONNECTION, result = null) }
         row("account_web_access").assertIsOn()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(compose.activity.getString(SettingsR.string.account_error_connection)))
@@ -127,9 +144,10 @@ class SettingsPresentationTest {
         var revoked: String? = null
         var changed: Pair<String, String>? = null
         var pairing = 0
+        var verified: (() -> Unit)? = null
         restore.setContent { RecoowTheme { AccountSecurityScreen(AccountSecurityState(loaded = true, supported = true, username = "review-account"),
             sync, {}, {}, {}, {}, {}, { old, next -> changed = old to next }, { _, _, _ -> }, { syncCalls++ }, {}, {}, {}, {},
-            { revoked = it }, { _, _ -> }, { pairing++ }) } }
+            { revoked = it }, { _, _ -> }, { pairing++ }, deviceAuthentication = DeviceAuthentication { _, onVerified -> verified = onVerified }) } }
         compose.onNodeWithTag("sync_now").assertIsDisplayed()
         capture("settings-account.png")
         row("sync_now").performClick()
@@ -147,7 +165,13 @@ class SettingsPresentationTest {
         compose.runOnIdle { assertNull(revoked) }
         back()
         compose.onNodeWithTag("sync_pair_device").performClick()
-        compose.runOnIdle { assertEquals(1, pairing); assertNull(revoked) }
+        compose.runOnIdle {
+            assertEquals(0, pairing)
+            requireNotNull(verified).invoke()
+            verified = null
+            assertEquals(1, pairing)
+            assertNull(revoked)
+        }
         back()
         row("account_conflicts").performClick()
         compose.onNodeWithText(compose.activity.getString(SettingsR.string.settings_no_conflicts)).assertExists()
@@ -159,7 +183,7 @@ class SettingsPresentationTest {
         compose.onNodeWithTag("account_new_password").performTextInput("new-pass1")
         compose.onNodeWithTag("account_confirm_password").performTextInput("different")
         row("account_password_save").performClick()
-        compose.runOnIdle { assertNull(changed) }
+        compose.runOnIdle { assertNull(changed); assertNull(verified) }
         compose.onNodeWithText(compose.activity.getString(SettingsR.string.account_password_mismatch)).assertExists()
         restore.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("account_current_password").assertTextEquals("")
@@ -168,6 +192,65 @@ class SettingsPresentationTest {
         row("account_change_password").assertExists()
         back()
         row("account_devices").assertExists()
+    }
+
+    @Test fun recoveryKeyIsHiddenUntilVerifiedAndAfterRecreation() {
+        val restore = StateRestorationTester(compose)
+        val key = "synthetic-recovery-key"
+        var verified: (() -> Unit)? = null
+        var saved = false
+        restore.setContent { RecoowTheme {
+            AccountSecurityScreen(AccountSecurityState(loaded = true), sync.copy(recoveryKey = key, enabled = false),
+                {}, {}, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {}, onRecoverySaved = { saved = true },
+                deviceAuthentication = DeviceAuthentication { _, onVerified -> verified = onVerified })
+        } }
+        compose.onNodeWithText(key).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(SettingsR.string.sync_recovery_show)).performClick()
+        compose.onNodeWithText(key).assertDoesNotExist()
+        compose.runOnIdle { requireNotNull(verified).invoke(); verified = null }
+        compose.onNodeWithText(key).assertIsDisplayed()
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(key).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(SettingsR.string.sync_recovery_later)).performClick()
+        row("sync_enabled").assertIsNotEnabled()
+        row("sync_pending_recovery").performClick()
+        compose.onNodeWithText(key).assertDoesNotExist()
+        compose.runOnIdle { assertFalse(saved) }
+    }
+
+    @Test fun recoveryKeyUsesAndroidDeviceAuthentication() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenLock = requireNotNull(compose.activity.getSystemService(KeyguardManager::class.java))
+        val emulatorPin = InstrumentationRegistry.getArguments().getString("testScreenLockPin")
+        assumeTrue(emulatorPin != null || !screenLock.isDeviceSecure)
+        val key = "synthetic-recovery-key"
+        compose.setContent { RecoowTheme {
+            AccountSecurityScreen(AccountSecurityState(loaded = true), sync.copy(recoveryKey = key),
+                {}, {}, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {})
+        } }
+        val show = compose.onNodeWithText(compose.activity.getString(SettingsR.string.sync_recovery_show))
+        show.performClick()
+        if (emulatorPin != null) {
+            require(emulatorPin.matches(Regex("[0-9]{4,12}")))
+            val automation = instrumentation.uiAutomation
+            fun pinPrompt() = automation.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword == true
+            fun input(command: String) {
+                ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+            }
+            compose.waitUntil(10_000) { pinPrompt() }
+            input("input keyevent KEYCODE_BACK")
+            compose.waitUntil(10_000) { !pinPrompt() }
+            compose.onNodeWithText(key).assertDoesNotExist()
+            show.performClick()
+            compose.waitUntil(10_000) { pinPrompt() }
+            input("input text $emulatorPin")
+            input("input keyevent KEYCODE_ENTER")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(key).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(key).assertIsDisplayed()
+        } else {
+            compose.onNodeWithText(key).assertDoesNotExist()
+            show.assertIsDisplayed()
+        }
     }
 
     @Test fun mediaSelectionGuardsReferencesAndDragCommitsAtRelease() {

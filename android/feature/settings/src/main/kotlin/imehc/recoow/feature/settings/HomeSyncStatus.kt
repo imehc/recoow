@@ -25,14 +25,15 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
     onResolve: (RecordConflict, Boolean) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var conflicts by rememberSaveable { mutableStateOf(false) }
-    if (state.connection == null) return
-    val status = syncStatusText(state)
+    val needsLogin = state.connection == null && state.reconnectEndpoint != null
+    if (state.connection == null && !needsLogin) return
+    val status = if (needsLogin) stringResource(R.string.account_login) else syncStatusText(state)
     val label = stringResource(R.string.home_sync_accessibility, status)
-    val color = if (state.conflicts.isNotEmpty() || state.problem != null)
+    val color = if (needsLogin || state.conflicts.isNotEmpty() || state.problem != null)
         RecoowPalette.warningColor(MaterialTheme.colorScheme.background.luminance() < .5f)
         else if (!state.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
     val icon = when {
-        state.problem == SyncProblem.AUTHENTICATION -> R.drawable.ic_sync_attention
+        needsLogin || state.problem == SyncProblem.AUTHENTICATION -> R.drawable.ic_sync_attention
         state.problem == SyncProblem.INCOMPATIBLE || state.problem == SyncProblem.RESET -> DesignR.drawable.ic_pause
         state.conflicts.isNotEmpty() -> R.drawable.ic_sync_attention
         !state.enabled -> R.drawable.ic_sync_off
@@ -46,7 +47,19 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
         else Icon(painterResource(icon), null, Modifier.size(24.dp), tint = color)
     }
     if (expanded) RecoowBottomSheet(onDismissRequest = { expanded = false; conflicts = false }, skipPartiallyExpanded = true) {
-        if (conflicts) {
+        if (needsLogin) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = RecoowLayout.pagePadding).padding(bottom = RecoowLayout.sectionGap),
+                verticalArrangement = Arrangement.spacedBy(RecoowLayout.compactSectionGap)) {
+                RecoowSheetHeader(stringResource(R.string.account_sync_status))
+                SettingsBanner(stringResource(R.string.sync_error_device_token_invalid), error = true)
+                SettingsPrimaryButton(stringResource(R.string.home_sync_account), modifier = Modifier.testTag("home_sync_account")) {
+                    expanded = false
+                    conflicts = false
+                    onAccount()
+                }
+            }
+        } else if (conflicts) {
             Box(Modifier.fillMaxHeight(.9f)) {
                 SyncConflictsScreen(state, { conflicts = false }, onResolve)
             }
