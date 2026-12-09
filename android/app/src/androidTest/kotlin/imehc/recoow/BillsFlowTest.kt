@@ -66,16 +66,16 @@ class BillsFlowTest {
 
     @Test fun linkedAmountsDraftRestoreDuplicateCancellationAndSearch() {
         open(); compose.onNodeWithTag("bill_add").performClick()
-        text("bill_title", title); text("amount_original", "100"); text("amount_rate", "88")
-        scroll("amount_final"); compose.onNodeWithTag("amount_final").assertTextContains("88.00")
+        text("bill_title", title); text("amount_original", "100"); text("amount_rate", "8.8")
+        scroll("bill_final_total"); compose.onNodeWithTag("bill_final_total").assertTextContains("88.00")
         text("amount_original", "200")
-        compose.onNodeWithTag("amount_final").assertTextContains("176.00")
+        compose.onNodeWithTag("bill_final_total").assertTextContains("188.00")
         compose.activityRule.scenario.recreate()
-        scroll("amount_final"); compose.onNodeWithTag("amount_final").assertTextContains("176.00")
+        scroll("bill_final_total"); compose.onNodeWithTag("bill_final_total").assertTextContains("188.00")
         scroll("bill_title"); compose.onNodeWithTag("bill_title").assertTextContains(title)
         compose.onNodeWithTag("bill_save").performClick(); ready()
         compose.waitUntil(10_000) { viewModel.draft.value == null && viewModel.state.value.bills.any { it.title == title } }
-        assertEquals(17_600L, viewModel.state.value.bills.single { it.title == title }.amounts.final)
+        assertEquals(18_800L, viewModel.state.value.bills.single { it.title == title }.amounts.final)
         // 复制动作已收进详情页顶栏「⋯」菜单。
         compose.onNodeWithTag("bill_detail_more").performClick()
         compose.onNodeWithText(label(BillsR.string.copy)).performClick()
@@ -94,7 +94,7 @@ class BillsFlowTest {
 
     @Test fun inlineAccountRechargeAndStoredValueUseUpdateBalanceAndReferences() {
         open(); compose.onNodeWithTag("bill_add").performClick()
-        text("bill_title", title); text("amount_original", "100"); text("amount_final", "90")
+        text("bill_title", title); text("amount_original", "100"); text("bill_final_total", "90")
         compose.onNodeWithTag("bill_form").performScrollToNode(hasTestTag("bill_recharge"))
         compose.onNodeWithTag("bill_recharge").performClick()
         compose.onNodeWithTag("bill_add_account").performScrollTo().performClick()

@@ -87,13 +87,44 @@ class BackupRepositoryTest {
     private suspend fun count(table: String) = host.access { db -> db.openHelper.writableDatabase.query("SELECT count(*) FROM \"$table\"").use { it.moveToFirst(); it.getInt(0) } }
     private suspend fun preview(file: File) = data.preview { file.inputStream() }
 
+    private fun removeBillPricingModeForSchema38(db: SQLiteDatabase) {
+        val tableSql = db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='bills'", null).use {
+            check(it.moveToFirst()) { "Missing bills table" }; it.getString(0)
+        }
+        val pricingColumn = ", pricing_mode TEXT NOT NULL DEFAULT 'totalDiscount'"
+        check(pricingColumn in tableSql) { "Missing bills pricing_mode definition" }
+        val legacyTableSql = tableSql.replaceFirst("CREATE TABLE \"bills\"", "CREATE TABLE bills_v38")
+            .replaceFirst(pricingColumn, "")
+        val indexes = db.rawQuery("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='bills' AND sql IS NOT NULL", null).use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+        val columns = db.rawQuery("PRAGMA table_info('bills')", null).use { rows ->
+            buildList { while (rows.moveToNext()) if (rows.getString(1) != "pricing_mode") add(rows.getString(1)) }
+        }
+        val projection = columns.joinToString(", ") { "`$it`" }
+
+        // API 26 的 SQLite 不支持 DROP COLUMN；按旧建表语句重建测试备份并保留索引。
+        db.setForeignKeyConstraintsEnabled(false)
+        db.beginTransaction()
+        try {
+            db.execSQL(legacyTableSql)
+            db.execSQL("INSERT INTO bills_v38 ($projection) SELECT $projection FROM bills")
+            db.execSQL("DROP TABLE bills")
+            db.execSQL("ALTER TABLE bills_v38 RENAME TO bills")
+            indexes.forEach(db::execSQL)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     @Test fun importsEarlyQuantityBackupAndCurrentIosSchemaWithoutChangingBillTotals() = runBlocking {
         seed()
         records.save(listOf(RecordChange("bills", "bills", """{"quantity":3,"original_unit_price_cents":2000,"original_amount_cents":6000,"discount_amount_cents":1100,"final_amount_cents":4900}""", 1_798_000_000_001L, "source-device")))
         for (schema in listOf(38, 39)) {
             val exported = backup()
             SQLiteDatabase.openDatabase(exported.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-                if (schema == 38) db.execSQL("ALTER TABLE bills DROP COLUMN pricing_mode")
+                if (schema == 38) removeBillPricingModeForSchema38(db)
                 val raw = db.rawQuery("SELECT value FROM _recoow_backup_metadata WHERE key='metadata'", null).use {
                     it.moveToFirst(); Json.parseToJsonElement(it.getString(0)).jsonObject
                 }
