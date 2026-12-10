@@ -1,19 +1,6 @@
 name: Web
 
 on:
-  pull_request:
-    paths:
-      [
-        'web/**',
-        'backend/**',
-        'openapi/**',
-        'scripts/**',
-        'tests/test_version.py',
-        'versions.json',
-        'Makefile',
-        '.github/actions/setup-contract-tooling/**',
-        '.github/workflows/web.yml',
-      ]
   push:
     branches: ['**']
     paths:
@@ -27,14 +14,16 @@ on:
         'Makefile',
         '.github/actions/setup-contract-tooling/**',
         '.github/workflows/web.yml',
+        '.github/workflows/required-checks.yml',
       ]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: web-${{ github.ref }}
+  group: web-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

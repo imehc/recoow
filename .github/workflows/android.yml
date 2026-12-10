@@ -1,11 +1,9 @@
 name: Android
 
 on:
-  pull_request:
-    paths: ["android/**", "backend/**", "openapi/**", "ios/recoow/**", "ios/Version.xcconfig", "ios/recoow.xcodeproj/project.pbxproj", "versions.json", "scripts/**", "tests/**", "Makefile", ".github/actions/setup-contract-tooling/**", ".github/workflows/android.yml"]
   push:
     branches: ["**"]
-    paths: ["android/**", "backend/**", "openapi/**", "ios/recoow/**", "ios/Version.xcconfig", "ios/recoow.xcodeproj/project.pbxproj", "versions.json", "scripts/**", "tests/**", "Makefile", ".github/actions/setup-contract-tooling/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "backend/**", "openapi/**", "ios/recoow/**", "ios/Version.xcconfig", "ios/recoow.xcodeproj/project.pbxproj", "versions.json", "scripts/**", "tests/**", "Makefile", ".github/actions/setup-contract-tooling/**", ".github/workflows/android.yml", ".github/workflows/required-checks.yml"]
   workflow_dispatch:
   workflow_call:
 
