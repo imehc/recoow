@@ -16,6 +16,8 @@
     draft = $bindable(),
     disabled = false,
     error,
+    labelOverride,
+    placeholder,
     onedit,
     snapshot,
   }: {
@@ -24,11 +26,13 @@
     draft: FieldDraft;
     disabled?: boolean;
     error?: string;
+    labelOverride?: string;
+    placeholder?: string;
     onedit?: () => void;
     snapshot: Record<string, unknown>;
   } = $props();
   const id = $props.id();
-  const label = $derived(fieldLabel(table, field.name));
+  const label = $derived(labelOverride ?? fieldLabel(table, field.name));
   const dependency = $derived(
     entity(table)?.dependencies.find((item) => item.field === field.name),
   );
@@ -223,7 +227,12 @@
       {id}
       bind:value={draft.text}
       disabled={blocked}
-      inputmode={['int', 'real'].includes(field.type) ? 'decimal' : 'text'}
+      {placeholder}
+      inputmode={field.type === 'int' && field.format !== 'amount_cents'
+        ? 'numeric'
+        : ['int', 'real'].includes(field.type)
+          ? 'decimal'
+          : 'text'}
       aria-required={field.required}
       aria-invalid={!!error}
       aria-describedby={error ? `${id}-error` : undefined}
