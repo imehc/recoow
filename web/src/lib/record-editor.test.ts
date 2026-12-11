@@ -136,58 +136,59 @@ describe('bill quantity pricing', () => {
       expect(discountRateFraction(input), input).toBeNull();
     }
   });
-  it('calculates each pricing mode, rejects invalid rates and never persists the input field', () => {
-    for (const mode of ['totalDiscount', 'unitPrice']) {
-      const original = newSnapshot('bills', 'bill', 1000);
-      const initial = createDraft('bills', original);
-      let draft = createDraft('bills', original);
-      const edit = (key: string, value: string) => {
-        draft[key] = { text: value, mode: 'value' };
-        draft = calculateBillPricingDraft(draft, key);
-      };
-      draft.title.text = 'Three items';
-      edit('original_unit_price_cents', '20');
-      edit('quantity', '3');
-      edit('pricing_mode', mode);
-      for (const [rate, final] of [
-        ['0', '0.00'],
-        ['10', '60.00'],
-        ['8.8', '52.80'],
-      ]) {
-        edit('discount_rate', rate);
-        expect(draft.final_amount_cents.text).toBe(final);
-        expect(draft.pricing_mode.text).toBe(mode);
-        const saved = editedSnapshot('bills', original, draft, initial, true);
-        expect(Object.hasOwn(saved, 'discount_rate')).toBe(false);
-      }
-      for (const rate of ['-1', '10.01', '88', '88%']) {
-        edit('discount_rate', rate);
-        expect(draft.final_amount_cents.text).toBe('');
-        expect(() => editedSnapshot('bills', original, draft, initial, true)).toThrow('rate');
-        edit('discount_rate', '8.8');
-        expect(draft.final_amount_cents.text).toBe('52.80');
-      }
-      edit('quantity', '4');
-      expect(draft.final_amount_cents.text).toBe(mode === 'unitPrice' ? '70.40' : '72.80');
-      edit('final_amount_cents', '60');
-      expect(draft.pricing_mode.text).toBe('totalDiscount');
-      expect(draft.discount_rate.text).toBe('7.5');
+  it('supports one-shot discount rates, reverse rates, and never persists the input field', () => {
+    const original = newSnapshot('bills', 'bill', 1000);
+    const initial = createDraft('bills', original);
+    let draft = createDraft('bills', original);
+    const edit = (key: string, value: string) => {
+      draft[key] = { text: value, mode: 'value' };
+      draft = calculateBillPricingDraft(draft, key);
+    };
+    draft.title.text = 'Three items';
+    edit('quantity', '3');
+    edit('original_unit_price_cents', '20');
+    for (const [rate, final] of [
+      ['0', '0.00'],
+      ['10', '60.00'],
+      ['8.8', '52.80'],
+    ]) {
+      edit('discount_rate', rate);
+      expect(draft.final_amount_cents.text).toBe(final);
+      const saved = editedSnapshot('bills', original, draft, initial, true);
+      expect(Object.hasOwn(saved, 'discount_rate')).toBe(false);
     }
+    for (const rate of ['-1', '10.01', '88', '88%']) {
+      edit('discount_rate', rate);
+      expect(() => editedSnapshot('bills', original, draft, initial, true)).toThrow('rate');
+    }
+    edit('discount_rate', '');
+    expect(draft.final_amount_cents.text).toBe('52.80');
+    edit('quantity', '4');
+    expect(draft.final_amount_cents.text).toBe('72.80');
+
+    // 仅填实付 + 折扣反算原价与优惠。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Reverse rate';
+    edit('final_amount_cents', '80');
+    edit('discount_rate', '8');
+    expect(draft.original_amount_cents.text).toBe('100.00');
+    expect(draft.discount_amount_cents.text).toBe('20.00');
+    const savedReverse = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedReverse.original_amount_cents)).toBe('10000');
+    expect(String(savedReverse.discount_amount_cents)).toBe('2000');
+    expect(String(savedReverse.final_amount_cents)).toBe('8000');
   });
-  it('truncates a whole-bill rate after multiplication and a unit rate before multiplication', () => {
-    for (const mode of ['totalDiscount', 'unitPrice']) {
-      let draft = createDraft('bills', newSnapshot('bills', 'bill', 1000));
-      for (const [key, value] of [
-        ['original_unit_price_cents', '0.01'],
-        ['quantity', '3'],
-        ['pricing_mode', mode],
-        ['discount_rate', '9'],
-      ]) {
-        draft[key] = { text: value, mode: 'value' };
-        draft = calculateBillPricingDraft(draft, key);
-      }
-      expect(draft.final_amount_cents.text).toBe(mode === 'unitPrice' ? '0.00' : '0.02');
+  it('truncates forward discount rate downward to cents', () => {
+    let draft = createDraft('bills', newSnapshot('bills', 'bill', 1000));
+    for (const [key, value] of [
+      ['quantity', '3'],
+      ['original_unit_price_cents', '0.01'],
+      ['discount_rate', '9'],
+    ]) {
+      draft[key] = { text: value, mode: 'value' };
+      draft = calculateBillPricingDraft(draft, key);
     }
+    expect(draft.final_amount_cents.text).toBe('0.02');
   });
   it('preserves exact legacy totals when a displayed rate is rounded and remains unedited', () => {
     const original = {
@@ -201,6 +202,7 @@ describe('bill quantity pricing', () => {
     const initial = createDraft('bills', original);
     const draft = createDraft('bills', original);
     expect(draft.discount_rate.text).toBe('8.16');
+    expect(draft.original_unit_price_cents.text).toBe('');
     draft.title.text = 'Renamed';
     const saved = editedSnapshot('bills', original, draft, initial);
     expect(saved.final_amount_cents).toBe(4900);
@@ -208,7 +210,7 @@ describe('bill quantity pricing', () => {
     expect(Object.hasOwn(saved, 'discount_rate')).toBe(false);
   });
 
-  it('defaults to whole-bill discount and links prices without changing quantity', () => {
+  it('supports single-step paid entry, whole-bill coupons, unit scaling, non-divisible bundles, and explicit reverse quantity', () => {
     const original = newSnapshot('bills', 'bill', 1000);
     const initial = createDraft('bills', original);
     let draft = createDraft('bills', original);
@@ -216,54 +218,163 @@ describe('bill quantity pricing', () => {
       draft[key] = { text: value, mode: 'value' };
       draft = calculateBillPricingDraft(draft, key);
     };
+    // 1. 单件直接填实付即可保存；先填实付 35 再补原价 "4" -> "40" 不清空数量。
+    draft.title.text = 'Coffee';
+    edit('final_amount_cents', '35');
+    const savedPaidOnly = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedPaidOnly.original_amount_cents)).toBe('3500');
+    expect(String(savedPaidOnly.discount_amount_cents)).toBe('0');
+    expect(String(savedPaidOnly.final_amount_cents)).toBe('3500');
+    edit('original_amount_cents', '4');
     expect(draft.quantity.text).toBe('1');
-    expect(draft.pricing_mode.text).toBe('totalDiscount');
+    expect(draft.final_amount_cents.text).toBe('35');
+    edit('original_amount_cents', '40');
+    expect(draft.discount_amount_cents.text).toBe('5.00');
+    // 清空优惠为 0 且可正常保存。
+    edit('discount_amount_cents', '');
+    expect(draft.final_amount_cents.text).toBe('40.00');
+    const savedNoDisc = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedNoDisc.discount_amount_cents)).toBe('0');
+
+    // 2. 多件整单优惠与折后单价缩放，以及多位数逐字输入不毁优惠。
+    draft = createDraft('bills', original);
     draft.title.text = 'Three items';
-    edit('original_unit_price_cents', '20');
     edit('quantity', '3');
+    edit('original_unit_price_cents', '20');
     edit('discount_amount_cents', '10');
     expect(draft.final_amount_cents.text).toBe('50.00');
     edit('final_amount_cents', '49');
     expect(draft.discount_amount_cents.text).toBe('11.00');
-    const saved = editedSnapshot('bills', original, draft, initial, true);
-    expect(String(saved.quantity)).toBe('3');
-    expect(saved.unit_price_cents).toBeNull();
-    expect(String(saved.final_amount_cents)).toBe('4900');
-    expect(saved.pricing_mode).toBe('totalDiscount');
-    draft = createDraft('bills', saved);
+    const savedWhole = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedWhole.quantity)).toBe('3');
+    expect(savedWhole.unit_price_cents).toBeNull();
+    expect(String(savedWhole.final_amount_cents)).toBe('4900');
+    expect(savedWhole.pricing_mode).toBe('totalDiscount');
+    // 重开后按原单价 + 整单优惠改数量。
+    draft = createDraft('bills', savedWhole);
     edit('quantity', '4');
     expect(draft.final_amount_cents.text).toBe('69.00');
     edit('original_unit_price_cents', '30');
     expect(draft.final_amount_cents.text).toBe('109.00');
-    expect(draft.quantity.text).toBe('4');
-  });
-  it('keeps unit prices and switches direct total edits to whole-bill discount', () => {
-    let draft = createDraft('bills', newSnapshot('bills', 'bill', 1000));
-    const edit = (key: string, value: string) => {
-      draft[key] = { text: value, mode: 'value' };
-      draft = calculateBillPricingDraft(draft, key);
-    };
-    edit('original_unit_price_cents', '20');
+
+    // 按折后单价输入并改数量缩放，落库 unitPrice。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Discounted unit';
     edit('quantity', '3');
-    edit('pricing_mode', 'unitPrice');
-    expect(draft.unit_price_cents.text).toBe('20.00');
+    edit('original_unit_price_cents', '20');
     edit('unit_price_cents', '18');
     expect(draft.final_amount_cents.text).toBe('54.00');
-    edit('original_unit_price_cents', '30');
-    expect(draft.final_amount_cents.text).toBe('54.00');
+    expect(draft.discount_amount_cents.text).toBe('6.00');
     edit('quantity', '4');
     expect(draft.final_amount_cents.text).toBe('72.00');
+    const savedUnit = editedSnapshot('bills', original, draft, initial, true);
+    expect(savedUnit.pricing_mode).toBe('unitPrice');
+    expect(String(savedUnit.unit_price_cents)).toBe('1800');
+
+    // 原单价为空时逐字输入多位数折后单价（"2" -> "25"）不毁优惠。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Typing unit';
+    edit('quantity', '2');
+    edit('discount_amount_cents', '10');
+    edit('unit_price_cents', '2');
+    edit('unit_price_cents', '25');
+    expect(draft.discount_amount_cents.text).toBe('10');
+    expect(draft.original_amount_cents.text).toBe('60.00');
+    expect(draft.original_unit_price_cents.text).toBe('30.00');
+
+    // 3. 不可整除打包价（3 件共 ¥50）直接保存，单价落库 null。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Bundle';
     edit('quantity', '3');
     edit('final_amount_cents', '50');
-    expect(draft.pricing_mode.text).toBe('totalDiscount');
-    expect(draft.discount_amount_cents.text).toBe('40.00');
+    const savedBundle = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedBundle.quantity)).toBe('3');
+    expect(String(savedBundle.original_amount_cents)).toBe('5000');
+    expect(String(savedBundle.final_amount_cents)).toBe('5000');
+    expect(savedBundle.original_unit_price_cents).toBeNull();
+    expect(savedBundle.unit_price_cents).toBeNull();
+
+    // 4. 实付 + 优惠改数量反算原单价；清空数量后输入多位数单价反算数量。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Reverse';
+    edit('final_amount_cents', '50');
+    edit('discount_amount_cents', '10');
+    edit('quantity', '3');
+    expect(draft.original_unit_price_cents.text).toBe('20.00');
+    edit('quantity', '');
+    edit('original_unit_price_cents', '2');
+    expect(draft.quantity.text).toBe('30');
+    edit('original_unit_price_cents', '20');
     expect(draft.quantity.text).toBe('3');
-    edit('pricing_mode', 'unitPrice');
-    expect(draft.unit_price_cents.text).toBe('');
+    edit('original_unit_price_cents', '25');
+    expect(draft.quantity.text).toBe('');
+    expect(() => editedSnapshot('bills', original, draft, initial, true)).toThrow(
+      'quantity_not_divisible',
+    );
+
+    // 5. 非支出（收入）填金额与单价不写入 unit_price_cents，从支出切换继承实付。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Income';
+    edit('transaction_type', 'income');
+    edit('final_amount_cents', '100');
+    const savedIncome = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(savedIncome.original_amount_cents)).toBe('10000');
+    expect(String(savedIncome.final_amount_cents)).toBe('10000');
+    expect(String(savedIncome.original_unit_price_cents)).toBe('10000');
+    expect(savedIncome.unit_price_cents).toBeNull();
+
+    // 敲小数点中间态（"12."）不闪空联动字段；异常单价禁止静默保存（回归 F1）。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Mid decimal';
+    edit('quantity', '2');
+    edit('original_unit_price_cents', '12.');
+    expect(draft.original_amount_cents.text).toBe('24.00');
+    edit('original_unit_price_cents', '12.345');
+    expect(() => editedSnapshot('bills', original, draft, initial, true)).toThrow();
+
+    // 清空原价清理自动推导的实付或优惠（回归 F2）。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Clear original';
+    edit('original_amount_cents', '100');
+    edit('original_amount_cents', '');
     expect(draft.final_amount_cents.text).toBe('');
+    expect(() => editedSnapshot('bills', original, draft, initial, true)).toThrow();
+    draft = createDraft('bills', original);
+    draft.title.text = 'Clear original keep paid';
+    edit('original_amount_cents', '100');
+    edit('final_amount_cents', '80');
+    edit('original_amount_cents', '');
+    expect(draft.discount_amount_cents.text).toBe('');
+    expect(String(editedSnapshot('bills', original, draft, initial, true).final_amount_cents)).toBe(
+      '8000',
+    );
+
+    // 仅填折后单价时改数量不产出过时原单价；反向折扣后改数量同步重算原价（回归 F3）。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Unit rescale';
+    edit('quantity', '3');
+    edit('unit_price_cents', '20');
+    edit('quantity', '2');
+    expect(draft.original_unit_price_cents.text).toBe('');
+    expect(draft.final_amount_cents.text).toBe('40.00');
+    draft = createDraft('bills', original);
+    draft.title.text = 'Reverse rate rescale';
+    edit('quantity', '2');
+    edit('unit_price_cents', '40');
+    edit('discount_rate', '8');
+    edit('quantity', '3');
+    expect(draft.final_amount_cents.text).toBe('120.00');
+    expect(draft.original_amount_cents.text).toBe('150.00');
+
+    // 反算数量后改其他字段即退出反算数量态（回归 F4）。
+    draft = createDraft('bills', original);
+    draft.title.text = 'Exit reverse qty';
+    edit('final_amount_cents', '60');
+    edit('quantity', '');
+    edit('unit_price_cents', '20');
+    edit('final_amount_cents', '50');
     edit('unit_price_cents', '18');
-    expect(draft.final_amount_cents.text).toBe('54.00');
-    edit('pricing_mode', 'totalDiscount');
+    expect(draft.quantity.text).toBe('3');
     expect(draft.final_amount_cents.text).toBe('54.00');
   });
   it('preserves legacy totals and rejects invalid quantities and multiplication overflow', () => {
@@ -275,15 +386,18 @@ describe('bill quantity pricing', () => {
       final_amount_cents: 1800,
     };
     const initial = createDraft('bills', original);
-    const draft = createDraft('bills', original);
+    let draft = createDraft('bills', original);
     draft.title.text = 'Renamed';
     expect(editedSnapshot('bills', original, draft, initial).final_amount_cents).toBe(1800);
     for (const invalid of ['0', '-1', '1.5', '9223372036854775808']) {
       draft.quantity.text = invalid;
       expect(() => editedSnapshot('bills', original, draft, initial)).toThrow();
     }
-    draft.quantity.text = '2';
-    draft.original_unit_price_cents.text = '92233720368547758.07';
-    expect(() => editedSnapshot('bills', original, draft, initial)).toThrow('amount');
+    draft = createDraft('bills', original);
+    draft.quantity = { text: '2', mode: 'value' };
+    draft = calculateBillPricingDraft(draft, 'quantity');
+    draft.original_unit_price_cents = { text: '92233720368547758.07', mode: 'value' };
+    draft = calculateBillPricingDraft(draft, 'original_unit_price_cents');
+    expect(() => editedSnapshot('bills', original, draft, initial)).toThrow('amount_overflow');
   });
 });

@@ -103,17 +103,24 @@ import kotlinx.coroutines.flow.catch
             item(key = "details") {
                 val account = bill.accountId?.let { id -> state.accounts.firstOrNull { it.id == id } }
                 val details = listOfNotNull(
-                    stringResource(R.string.quantity) to bill.quantity.toString(),
-                    if (bill.type == BillType.EXPENSE) stringResource(R.string.pricing_mode) to stringResource(
-                        if (bill.pricingMode == BillPricingMode.TOTAL_DISCOUNT) R.string.total_discount else R.string.discounted_unit) else null,
-                    bill.originalUnitPrice?.takeIf { bill.quantity > 1 && bill.type == BillType.EXPENSE }?.let {
-                        stringResource(R.string.original_unit) to money(it, locale)
-                    },
-                    bill.unitPrice?.takeIf { bill.quantity > 1 && (bill.type != BillType.EXPENSE || bill.pricingMode == BillPricingMode.UNIT_PRICE) }?.let {
-                        stringResource(if (bill.type == BillType.EXPENSE) R.string.discounted_unit else R.string.unit_price) to money(it, locale)
-                    },
-                    if (bill.type == BillType.EXPENSE) stringResource(R.string.original) to money(bill.amounts.original, locale) else null,
-                    if (bill.type == BillType.EXPENSE) stringResource(R.string.discount) to money(bill.amounts.discount, locale) else null,
+                    if (bill.quantity > 1L) stringResource(R.string.quantity) to bill.quantity.toString() else null,
+                    if (bill.quantity > 1L && bill.type == BillType.EXPENSE) {
+                        val exact = bill.originalUnitPrice?.takeIf { BillPricing.total(it, bill.quantity) == bill.amounts.original }
+                            ?: BillPricing.exactUnit(bill.amounts.original, bill.quantity)
+                        val text = exact?.let { money(it, locale) }
+                            ?: BillPricing.approxUnit(bill.amounts.original, bill.quantity)?.let { stringResource(R.string.approx_unit_price, money(it, locale)) }
+                        text?.let { stringResource(R.string.original_unit) to it }
+                    } else null,
+                    if (bill.quantity > 1L) {
+                        val exact = (if (bill.type == BillType.EXPENSE) bill.unitPrice else (bill.originalUnitPrice ?: bill.unitPrice))
+                            ?.takeIf { BillPricing.total(it, bill.quantity) == bill.amounts.final }
+                            ?: BillPricing.exactUnit(bill.amounts.final, bill.quantity)
+                        val text = exact?.let { money(it, locale) }
+                            ?: BillPricing.approxUnit(bill.amounts.final, bill.quantity)?.let { stringResource(R.string.approx_unit_price, money(it, locale)) }
+                        text?.let { stringResource(if (bill.type == BillType.EXPENSE) R.string.discounted_unit else R.string.unit_price) to it }
+                    } else null,
+                    if (bill.type == BillType.EXPENSE) stringResource(if (bill.quantity > 1L) R.string.original_total else R.string.original_plain) to money(bill.amounts.original, locale) else null,
+                    if (bill.type == BillType.EXPENSE) stringResource(R.string.discount_short) to money(bill.amounts.discount, locale) else null,
                     if (bill.type != BillType.STORED_VALUE_USE) {
                         stringResource(if (bill.type == BillType.INCOME) R.string.channel else R.string.payment) to resources.getString(labelId(bill.payment.wire))
                     } else null,

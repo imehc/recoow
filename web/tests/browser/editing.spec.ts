@@ -187,8 +187,8 @@ test('creates all four core records with exact amounts and mobile tag objects', 
       .first()
       .fill('合成新增 ' + table);
     if (table === 'bills') {
-      await page.getByLabel(/^原单价/).fill('90071992547409.93');
-      await expect(page.getByLabel(/^实付合计/)).toHaveValue('90071992547409.93');
+      await page.getByLabel(/^原价/).fill('90071992547409.93');
+      await expect(page.getByLabel(/^实付/)).toHaveValue('90071992547409.93');
     }
     if (table === 'stored_items') await page.getByLabel('位置', { exact: false }).fill('书架');
     if (table === 'diary_entries') {
@@ -350,23 +350,23 @@ test('unsaved input stays in memory and generation changes discard the old edito
   expect(state.writes).toEqual([]);
 });
 
-test('quantity supports both pricing modes and preserves whole-bill discounts when reopening', async ({
+test('unified total-first pricing expands units on multi-item and saves non-divisible bundles', async ({
   page,
 }) => {
   const state = await editingCloud(page);
   await page.goto(appPath('/records/bills/new'));
   await page.getByLabel(/^标题/).fill('三件商品');
   await expect(page.getByLabel(/^数量/)).toHaveValue('1');
-  await page.getByLabel(/^原单价/).fill('20');
-  await page.getByRole('combobox', { name: '优惠方式' }).click();
-  await page.getByRole('option', { name: '优惠后单价', exact: true }).click();
-  await page.getByLabel(/^优惠后单价/).fill('18');
+  await expect(page.getByLabel(/^原单价/)).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: '优惠方式' })).toHaveCount(0);
   await page.getByLabel(/^数量/).fill('3');
+  await page.getByLabel(/^原单价/).fill('20');
+  await page.getByLabel(/^折后单价/).fill('18');
   await expect(page.getByLabel(/^原价合计/)).toHaveValue('60.00');
   await expect(page.getByLabel(/^实付合计/)).toHaveValue('54.00');
   await page.getByLabel(/^实付合计/).fill('49');
-  await expect(page.getByLabel(/^优惠合计/)).toHaveValue('11.00');
-  await page.getByLabel(/^实付合计/).blur();
+  await expect(page.getByLabel(/^优惠/)).toHaveValue('11.00');
+  await expect(page.getByLabel(/^折后单价/)).toHaveValue('');
   await page.locator('#main').evaluate((element) => element.scrollTo(0, 300));
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('heading', { name: '已保存', exact: true })).toBeVisible();
@@ -382,8 +382,33 @@ test('quantity supports both pricing modes and preserves whole-bill discounts wh
   });
   await page.goto(appPath('/records/bills/' + payload.snapshot.id + '/edit'));
   await expect(page.getByLabel(/^数量/)).toHaveValue('3');
-  await expect(page.getByLabel(/^优惠后单价/)).toHaveCount(0);
   await expect(page.getByLabel(/^实付合计/)).toHaveValue('49.00');
   await page.getByLabel(/^数量/).fill('4');
   await expect(page.getByLabel(/^实付合计/)).toHaveValue('69.00');
+});
+
+test('reverse calculates unit price and quantity from paid total and discount', async ({
+  page,
+}) => {
+  await editingCloud(page);
+  await page.goto(appPath('/records/bills/new'));
+  await page.getByLabel(/^标题/).fill('反算账单');
+  await page.getByLabel(/^实付/).fill('50');
+  await page.getByLabel(/^优惠/).fill('10');
+  await expect(page.getByLabel(/^原价/)).toHaveValue('60.00');
+  await page.getByLabel(/^数量/).fill('3');
+  await expect(page.getByLabel(/^原单价/)).toHaveValue('20.00');
+  await page.getByLabel(/^数量/).fill('');
+  await page.getByLabel(/^原单价/).fill('15');
+  await expect(page.getByLabel(/^数量/)).toHaveValue('4');
+
+  await page.getByLabel(/^数量/).fill('3');
+  await page.getByLabel(/^实付合计/).fill('54');
+  await page.getByLabel(/^优惠/).fill('6');
+  await expect(page.getByLabel(/^原单价/)).toHaveValue('20.00');
+  await expect(page.getByLabel(/^折后单价/)).toHaveValue('18.00');
+  await page.getByLabel(/^数量/).fill('');
+  await page.getByLabel(/^折后单价/).fill('27');
+  await expect(page.getByLabel(/^数量/)).toHaveValue('2');
+  await expect(page.getByLabel(/^原单价/)).toHaveValue('30.00');
 });

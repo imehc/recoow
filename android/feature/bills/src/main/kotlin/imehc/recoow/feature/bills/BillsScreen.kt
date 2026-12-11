@@ -218,7 +218,8 @@ fun BillsScreen(viewModel: BillsViewModel, onBack: () -> Unit, recordId: String?
         bill.canRedeem(state.now) -> stringResource(R.string.pending_redemption)
         else -> null
     }
-    val subtitle = listOfNotNull(resources.getString(labelId(bill.type.wire)), categoryLabel(resources, bill), payment, status).distinct().joinToString(" · ")
+    val qtyBadge = if (bill.quantity > 1L) "×${bill.quantity}" else null
+    val subtitle = listOfNotNull(qtyBadge, resources.getString(labelId(bill.type.wire)), categoryLabel(resources, bill), payment, status).distinct().joinToString(" · ")
     RecordCoverRow(locator = if (bill.hasImage) MediaLocator(bill.imageAssetId, "bills", bill.id) else null,
         repository = viewModel.media, icon = recordBillIcon(bill.type, bill.category), tint = recordBillTint(bill.type),
         onClick = onClick, modifier = Modifier.testTag("bill_${bill.id}")) {

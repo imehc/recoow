@@ -136,13 +136,20 @@
   <string name="quantity">数量</string>
   <string name="quantity_invalid">请输入大于 0 的整数数量</string>
   <string name="original_unit">原单价</string>
-  <string name="discounted_unit">优惠后单价</string>
+  <string name="original_plain">原价</string>
+  <string name="original_face">原价（面值）</string>
+  <string name="original_total_face">原价合计（面值）</string>
+  <string name="discounted_unit">折后单价</string>
   <string name="unit_price">单价</string>
-  <string name="unit_discount">每件优惠</string>
+  <string name="discount_short">优惠</string>
   <string name="original_total">原价合计</string>
   <string name="final_total">实付合计</string>
-  <string name="pricing_mode">优惠方式</string>
-  <string name="total_discount">整单优惠</string>
+  <string name="deduction_total">扣减合计</string>
   <string name="amount_total">金额合计</string>
-  <string name="total_adjustment_hint">修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。</string>
+  <string name="amount_required">请填写原价或实付金额</string>
+  <string name="amount_overflow">金额与数量乘积超出支持范围</string>
+  <string name="same_as_paid_placeholder">默认同实付 %1$s</string>
+  <string name="approx_unit_price">约 %1$s/件</string>
+  <string name="quantity_reverse_hint">输入数量，或填单价由总价反算</string>
+  <string name="quantity_not_divisible">无法按当前单价整除，请调整单价或手动填写数量</string>
 </resources>

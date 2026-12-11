@@ -47,8 +47,8 @@ class RoomBillsRepository(private val host: DatabaseHost, private val deviceId: 
             draft.validUntil.takeIf { draft.isGroupBuy }, previous?.redeemedAt, previous?.refundReason, account, imageId,
             quantity = requireNotNull(draft.count),
             originalUnitPrice = draft.savedOriginalUnit,
-            unitPrice = if (draft.keepsSourcePricing) draft.sourcePricing!!.unitPrice else if (draft.type != BillType.EXPENSE || draft.pricingMode == BillPricingMode.UNIT_PRICE) BillMoney.cents(draft.amounts.final) else null,
-            pricingMode = draft.pricingMode)
+            unitPrice = draft.savedUnitPrice,
+            pricingMode = draft.savedPricingMode)
         val binary = when (draft.imageEdit) {
             BillImageEdit.CLEAR, BillImageEdit.ASSET -> mapOf("image_data" to null)
             BillImageEdit.FILE -> {

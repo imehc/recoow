@@ -7,15 +7,20 @@
   import { fieldLabel, title, timezone, valueText } from '#lib/format.js';
   import { preferences, t } from '#lib/preferences.svelte.js';
   import {
+    billApproxUnit,
+    billImplicitOriginalPlaceholder,
+    billPricingError,
+    billRateInvalid,
+    billShowUnitFields,
     createDraft,
     calculateBillPricingDraft,
-    discountRateFraction,
     draftChanged,
     editedSnapshot,
     editorFields,
     FieldError,
     freezeWrite,
     newSnapshot,
+    parseBillQuantity,
     resolveWrite,
     changedFields,
     type FrozenWrite,
@@ -51,8 +56,18 @@
   let confirmLeave = $state(false);
   let leaveTo = $state('');
   let leaving = $state(false);
-  const fields = $derived(
-    editorFields(table)
+  const showUnits = $derived(table === 'bills' && billShowUnitFields(draft));
+  const billPricingOrder = [
+    'quantity',
+    'original_unit_price_cents',
+    'original_amount_cents',
+    'discount_amount_cents',
+    'discount_rate',
+    'unit_price_cents',
+    'final_amount_cents',
+  ];
+  const fields = $derived.by(() => {
+    const base = editorFields(table)
       .flatMap((field) =>
         table === 'bills' && field.name === 'discount_amount_cents'
           ? [field, { name: 'discount_rate', type: 'real', format: '', group: field.group }]
@@ -60,20 +75,98 @@
       )
       .filter((field) => {
         if (table !== 'bills') return true;
+        if (field.name === 'pricing_mode') return false;
         const expense = draft.transaction_type?.text === 'expense';
-        if (field.name === 'pricing_mode') return expense;
-        if (field.name === 'unit_price_cents')
-          return expense && draft.pricing_mode?.text === 'unitPrice';
-        if (['discount_amount_cents', 'discount_rate'].includes(field.name)) return expense;
+        if (!expense) {
+          if (
+            [
+              'original_amount_cents',
+              'discount_amount_cents',
+              'discount_rate',
+              'unit_price_cents',
+            ].includes(field.name)
+          )
+            return false;
+          if (field.name === 'original_unit_price_cents') return showUnits;
+          return true;
+        }
+        if (['original_unit_price_cents', 'unit_price_cents'].includes(field.name))
+          return showUnits;
         return true;
-      }),
-  );
-  const rateInvalid = $derived(
-    table === 'bills' &&
-      draft.transaction_type.text === 'expense' &&
-      draft.discount_rate.text !== initial.discount_rate.text &&
-      !discountRateFraction(draft.discount_rate.text),
-  );
+      });
+    if (table !== 'bills') return base;
+    // 金额组字段顺序统一对齐移动端：数量 -> 原单价 -> 原价合计 -> 优惠 -> 折扣 -> 折后单价 -> 实付合计。
+    const amountFields = base
+      .filter((field) => billPricingOrder.includes(field.name))
+      .sort((a, b) => billPricingOrder.indexOf(a.name) - billPricingOrder.indexOf(b.name));
+    const result: typeof base = [];
+    let inserted = false;
+    for (const field of base) {
+      if (billPricingOrder.includes(field.name)) {
+        if (!inserted) {
+          result.push(...amountFields);
+          inserted = true;
+        }
+      } else {
+        result.push(field);
+      }
+    }
+    return result;
+  });
+  const rateInvalid = $derived(table === 'bills' && billRateInvalid(draft));
+  const pricingError = $derived(table === 'bills' ? billPricingError(draft) : '');
+  function billFieldLabel(name: string): string | undefined {
+    if (table !== 'bills') return undefined;
+    const type = draft.transaction_type?.text ?? 'expense';
+    if (type !== 'expense') {
+      if (name === 'original_unit_price_cents') return t('bill_unit_price');
+      if (name === 'final_amount_cents') {
+        if (type === 'income') return t(showUnits ? 'bill_amount_total' : 'bill_amount');
+        return t(showUnits ? 'bill_deduction_total' : 'bill_deduction');
+      }
+      return undefined;
+    }
+    if (name === 'original_amount_cents')
+      return t(showUnits ? 'bill_original_total' : 'bill_original');
+    if (name === 'discount_amount_cents') return t('bill_discount');
+    if (name === 'unit_price_cents') return t('bill_discounted_unit');
+    if (name === 'final_amount_cents') return t(showUnits ? 'bill_final_total' : 'bill_final');
+    return undefined;
+  }
+  function billFieldPlaceholder(name: string): string | undefined {
+    if (table !== 'bills') return undefined;
+    const type = draft.transaction_type?.text ?? 'expense';
+    if (name === 'original_amount_cents') {
+      const same = billImplicitOriginalPlaceholder(draft);
+      return same ? t('bill_same_as_paid', { amount: same }) : undefined;
+    }
+    if (name === 'original_unit_price_cents') {
+      const approx = billApproxUnit(draft, type === 'expense' ? 'original' : 'paid');
+      return approx ? t('bill_approx_unit', { amount: approx }) : undefined;
+    }
+    if (name === 'unit_price_cents') {
+      const approx = billApproxUnit(draft, 'paid');
+      return approx ? t('bill_approx_unit', { amount: approx }) : undefined;
+    }
+    if (name === 'quantity' && draft.quantity?.text.trim() === '') {
+      return t('bill_quantity_reverse_hint');
+    }
+    return undefined;
+  }
+  function fieldError(name: string): string | undefined {
+    if (table !== 'bills') return undefined;
+    if (name === 'discount_rate' && rateInvalid) return t('discount_rate_invalid');
+    if (name === 'quantity') {
+      if (pricingError === 'quantity_not_divisible') return t('bill_quantity_not_divisible');
+      if (draft.quantity?.text.trim() !== '' && parseBillQuantity(draft.quantity.text) === null)
+        return t('bill_quantity_invalid');
+    }
+    if (name === 'final_amount_cents') {
+      if (pricingError === 'amount_out_of_range') return t('bill_amount_consistency');
+      if (pricingError === 'amount_overflow') return t('bill_amount_overflow');
+    }
+    return undefined;
+  }
   const groups = $derived([...new Set(fields.map((field) => field.group ?? ''))]);
   const dirty = $derived(draftChanged(draft, initial) || !baseRow);
   const protectedInput = $derived(
@@ -110,6 +203,10 @@
   });
   function message(error: unknown): string {
     if (error instanceof FieldError && error.reason === 'rate') return t('discount_rate_invalid');
+    if (error instanceof FieldError && error.reason === 'quantity_not_divisible')
+      return t('bill_quantity_not_divisible');
+    if (error instanceof FieldError && error.reason === 'amount_overflow')
+      return t('bill_amount_overflow');
     if (error instanceof FieldError)
       return t(
         error.reason === 'amount_consistency'
@@ -256,14 +353,10 @@
                 {table}
                 {field}
                 bind:draft={draft[field.name]}
-                error={field.name === 'discount_rate' && rateInvalid
-                  ? t('discount_rate_invalid')
-                  : undefined}
-                disabled={locked ||
-                  (table === 'bills' &&
-                    (field.name === 'original_amount_cents' ||
-                      (field.name === 'discount_amount_cents' &&
-                        draft.pricing_mode.text === 'unitPrice')))}
+                labelOverride={billFieldLabel(field.name)}
+                placeholder={billFieldPlaceholder(field.name)}
+                error={fieldError(field.name)}
+                disabled={locked}
                 onedit={() => {
                   if (table === 'bills') draft = calculateBillPricingDraft(draft, field.name);
                 }}
@@ -277,11 +370,7 @@
         </fieldset>
       {/each}
       {#if table === 'bills'}
-        <p class="editor-hint">
-          {preferences.locale === 'zh'
-            ? '整单优惠按原单价 × 数量后扣减；修改实付会切换为整单优惠。'
-            : 'Whole-bill discounts apply after multiplying the original unit price by quantity. Editing the paid total switches to this method.'}
-        </p>
+        <p class="editor-hint">{t('bill_pricing_hint')}</p>
       {/if}
       <p class="editor-hint">{t('required_fields_hint')} · {t('timezone', { zone: timezone() })}</p>
       {#if row}
@@ -292,7 +381,18 @@
               {table}
               snapshot={Object.fromEntries(
                 Object.entries(original).filter(
-                  ([key]) => !fields.some((field) => field.name === key),
+                  ([key]) =>
+                    !fields.some((field) => field.name === key) &&
+                    !(
+                      table === 'bills' &&
+                      [
+                        'pricing_mode',
+                        'original_unit_price_cents',
+                        'unit_price_cents',
+                        'original_amount_cents',
+                        'discount_amount_cents',
+                      ].includes(key)
+                    ),
                 ),
               )}
             />

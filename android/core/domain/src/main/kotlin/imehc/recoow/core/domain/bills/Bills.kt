@@ -57,91 +57,872 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
     val imageAssetId: String? = null, val imageFile: String? = null, val imageSourceId: String? = null,
     val hasImage: Boolean = false, val quantity: String = "1",
     val pricingMode: BillPricingMode = BillPricingMode.TOTAL_DISCOUNT,
-    val sourcePricing: BillPricingSource? = null) : Serializable {
+    val sourcePricing: BillPricingSource? = null,
+    val originalEntered: Boolean = false,
+    val discountEntered: Boolean = false,
+    val finalEntered: Boolean = false,
+    val originalSideBasis: PricingSideBasis = PricingSideBasis.TOTAL,
+    val paidSideBasis: PricingSideBasis = PricingSideBasis.TOTAL,
+    val quantityDerived: Boolean = false,
+    val pricingError: BillPricingError? = null) : Serializable {
     val count get() = BillPricing.quantity(quantity)
-    val originalUnit get() = BillMoney.cents(if (type == BillType.EXPENSE) amounts.original else amounts.final)
-    val keepsOriginalPricing get() = sourcePricing?.let { count == it.quantity &&
-        amounts.original == it.input.original && type == it.type &&
-        (type == BillType.EXPENSE || amounts.final == it.input.final) } == true
-    val savedOriginalUnit get() = if (keepsOriginalPricing) sourcePricing!!.originalUnitPrice else originalUnit
-    val originalTotal get(): Long? {
-        // 旧记录可能缺少单价；只改优惠时仍使用原有精确合计。
-        if (keepsOriginalPricing) return sourcePricing!!.totals.original
-        return originalUnit?.let { unit -> count?.let { BillPricing.total(unit, it) } }
+    val showUnitFields get() = (count ?: 0L) > 1L || quantity.isBlank() || quantityDerived
+    val rateInvalid get() = type == BillType.EXPENSE && amounts.rate.isNotBlank() && BillMoney.rate(amounts.rate) == null
+    private fun discountCents(text: String = amounts.discount): Long? =
+        if (text.isBlank()) 0L else BillMoney.cents(text)
+    val effectiveOriginalTotal get(): Long? {
+        if (type != BillType.EXPENSE) return BillMoney.cents(amounts.final)?.takeIf { it > 0 }
+        if (amounts.original.isNotBlank()) return BillMoney.cents(amounts.original)?.takeIf { it > 0 }
+        if (amounts.discount.isBlank() && amounts.final.isNotBlank()) return BillMoney.cents(amounts.final)?.takeIf { it > 0 }
+        return null
     }
-    val keepsSourcePricing get() = sourcePricing?.let { count == it.quantity && type == it.type &&
-        amounts == it.input && pricingMode == it.mode } == true
-    private fun calculationInput() = if (type == BillType.EXPENSE && pricingMode == BillPricingMode.TOTAL_DISCOUNT)
-        amounts.copy(original = originalTotal?.let(BillMoney::input).orEmpty()) else amounts
+    val implicitOriginalPlaceholder get(): Long? =
+        if (type == BillType.EXPENSE && amounts.original.isBlank() && amounts.discount.isBlank() && amounts.final.isNotBlank())
+            BillMoney.cents(amounts.final)?.takeIf { it > 0 } else null
+    val approxOriginalUnit get(): Long? {
+        val qty = count?.takeIf { it > 1L } ?: return null
+        if (type != BillType.EXPENSE || amounts.originalUnit.isNotBlank()) return null
+        val total = effectiveOriginalTotal ?: return null
+        return BillPricing.approxUnit(total, qty)
+    }
+    val approxUnitPrice get(): Long? {
+        val qty = count?.takeIf { it > 1L } ?: return null
+        if (amounts.unitPrice.isNotBlank()) return null
+        val total = BillMoney.cents(amounts.final) ?: return null
+        return BillPricing.approxUnit(total, qty)
+    }
+    val keepsSourcePricing get() = sourcePricing?.let {
+        count == it.quantity && type == it.type && amounts == it.input && pricingError == null && !rateInvalid
+    } == true
+    val savedOriginalUnit get(): Long? {
+        if (keepsSourcePricing) return sourcePricing!!.originalUnitPrice
+        val qty = count ?: return null
+        val total = values()?.let { if (type == BillType.EXPENSE) it.original else it.final } ?: return null
+        return BillPricing.exactUnit(total, qty)
+    }
+    val savedUnitPrice get(): Long? {
+        if (keepsSourcePricing) return if (type == BillType.EXPENSE) sourcePricing!!.unitPrice else null
+        if (type != BillType.EXPENSE) return null
+        val qty = count?.takeIf { it > 1L } ?: return null
+        if (paidSideBasis != PricingSideBasis.UNIT) return null
+        val final = values()?.final ?: return null
+        return BillPricing.exactUnit(final, qty)
+    }
+    val savedPricingMode get(): BillPricingMode = when {
+        keepsSourcePricing -> sourcePricing!!.mode
+        type == BillType.EXPENSE && (count ?: 1L) > 1L && paidSideBasis == PricingSideBasis.UNIT && savedUnitPrice != null ->
+            BillPricingMode.UNIT_PRICE
+        else -> BillPricingMode.TOTAL_DISCOUNT
+    }
+    val originalTotal get(): Long? = effectiveOriginalTotal
+
     fun values(): BillAmounts? {
         if (keepsSourcePricing) return sourcePricing!!.totals
-        val count = count ?: return null
-        val value = calculationInput().values(type) ?: return null
-        if (type == BillType.EXPENSE && pricingMode == BillPricingMode.TOTAL_DISCOUNT) return value
-        val original = originalTotal ?: return null
-        val final = BillPricing.total(value.final, count) ?: return null
-        return (if (type == BillType.EXPENSE) BillAmounts(original, original - final, final)
-            else BillAmounts(final, 0, final)).takeIf { it.valid(type) }
+        if (pricingError != null || rateInvalid) return null
+        val qty = count ?: return null
+        if (amounts.unitPrice.isNotBlank()) {
+            val u = BillMoney.cents(amounts.unitPrice) ?: return null
+            if (BillPricing.total(u, qty) == null) return null
+        }
+        if (type != BillType.EXPENSE) {
+            val final = BillMoney.cents(amounts.final)?.takeIf { it > 0 } ?: return null
+            return BillAmounts(final, 0, final)
+        }
+        if (amounts.originalUnit.isNotBlank()) {
+            val u = BillMoney.cents(amounts.originalUnit) ?: return null
+            if (BillPricing.total(u, qty) == null) return null
+        }
+        val final = BillMoney.cents(amounts.final) ?: return null
+        val original = if (amounts.original.isBlank() && amounts.discount.isBlank()) final
+        else BillMoney.cents(amounts.original) ?: return null
+        if (original <= 0L || final < 0L || final > original) return null
+        val discount = if (amounts.discount.isBlank()) original - final
+        else BillMoney.cents(amounts.discount) ?: return null
+        if (discount < 0L || discount != original - final) return null
+        return BillAmounts(original, discount, final).takeIf { it.valid(type) }
     }
+
+    private fun exactUnitText(total: Long?, qty: Long?): String =
+        if (total != null && qty != null && qty > 0L) BillPricing.exactUnit(total, qty)?.let(BillMoney::input).orEmpty() else ""
+
+    private fun applyFromOriginal(original: Long, keepOriginalUnit: Boolean): BillDraft {
+        val qty = count
+        val updatedUnit = if (keepOriginalUnit) amounts.originalUnit else exactUnitText(original, qty)
+        val base = copy(
+            amounts = amounts.copy(originalUnit = updatedUnit),
+            originalEntered = true,
+            pricingError = null,
+        )
+        return when {
+            discountEntered -> {
+                val discount = base.discountCents()
+                if (discount != null && discount <= original) {
+                    val final = original - discount
+                    base.copy(
+                        amounts = base.amounts.copy(
+                            final = BillMoney.input(final),
+                            unitPrice = exactUnitText(final, qty),
+                            rate = BillMoney.rateInput(original, final),
+                        ),
+                        finalEntered = false,
+                        paidSideBasis = PricingSideBasis.TOTAL,
+                    )
+                } else {
+                    base.copy(
+                        amounts = base.amounts.copy(rate = ""),
+                        pricingError = if (discount != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                    )
+                }
+            }
+            finalEntered -> {
+                val final = BillMoney.cents(base.amounts.final)
+                if (final != null && final <= original) {
+                    val discount = original - final
+                    base.copy(
+                        amounts = base.amounts.copy(
+                            discount = if (discount > 0L) BillMoney.input(discount) else "",
+                            rate = BillMoney.rateInput(original, final),
+                        ),
+                        discountEntered = false,
+                    )
+                } else {
+                    base.copy(
+                        amounts = base.amounts.copy(discount = "", rate = ""),
+                        discountEntered = false,
+                        pricingError = if (final != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                    )
+                }
+            }
+            else -> base.copy(
+                amounts = base.amounts.copy(
+                    final = BillMoney.input(original),
+                    discount = "",
+                    unitPrice = exactUnitText(original, qty),
+                    rate = "",
+                ),
+                finalEntered = false,
+                discountEntered = false,
+                paidSideBasis = PricingSideBasis.TOTAL,
+            )
+        }
+    }
+
+    private fun applyFromFinal(final: Long, keepUnitPrice: Boolean): BillDraft {
+        val qty = count
+        val updatedUnit = if (keepUnitPrice) amounts.unitPrice else exactUnitText(final, qty)
+        val base = copy(
+            amounts = amounts.copy(unitPrice = updatedUnit),
+            finalEntered = true,
+            pricingError = null,
+        )
+        return when {
+            originalEntered -> {
+                val original = BillMoney.cents(base.amounts.original)
+                if (original != null && original > 0L && final <= original) {
+                    val discount = original - final
+                    base.copy(
+                        amounts = base.amounts.copy(
+                            discount = if (discount > 0L) BillMoney.input(discount) else "",
+                            rate = BillMoney.rateInput(original, final),
+                        ),
+                        discountEntered = false,
+                    )
+                } else {
+                    base.copy(
+                        amounts = base.amounts.copy(discount = "", rate = ""),
+                        discountEntered = false,
+                        pricingError = if (original != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                    )
+                }
+            }
+            discountEntered -> {
+                val discount = base.discountCents()
+                val original = discount?.let { BillPricing.sum(final, it) }
+                when {
+                    discount == null -> base
+                    original == null -> base.copy(pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                    original <= 0L -> base.copy(
+                        amounts = base.amounts.copy(original = "", originalUnit = "", rate = ""),
+                        originalEntered = false,
+                        originalSideBasis = PricingSideBasis.TOTAL,
+                    )
+                    else -> base.copy(
+                        amounts = base.amounts.copy(
+                            original = BillMoney.input(original),
+                            originalUnit = exactUnitText(original, qty),
+                            rate = BillMoney.rateInput(original, final),
+                        ),
+                        originalEntered = false,
+                        originalSideBasis = PricingSideBasis.TOTAL,
+                    )
+                }
+            }
+            else -> base.copy(
+                amounts = base.amounts.copy(
+                    original = "",
+                    originalUnit = "",
+                    discount = "",
+                    rate = "",
+                ),
+                originalEntered = false,
+                discountEntered = false,
+                originalSideBasis = PricingSideBasis.TOTAL,
+            )
+        }
+    }
+
+    private fun shouldReverseQuantity(field: AmountField): Boolean =
+        quantity.isBlank() || (quantityDerived && amounts.last == field)
+
+    private fun clearDerivedWhenOriginalCleared(draft: BillDraft): BillDraft = draft.copy(
+        amounts = draft.amounts.copy(
+            original = "",
+            originalUnit = "",
+            final = if (draft.finalEntered) draft.amounts.final else "",
+            unitPrice = if (draft.finalEntered) draft.amounts.unitPrice else "",
+            discount = if (draft.discountEntered) draft.amounts.discount else "",
+            rate = "",
+        ),
+        originalEntered = false,
+        paidSideBasis = if (draft.finalEntered) draft.paidSideBasis else PricingSideBasis.TOTAL,
+    )
+
+    private fun clearDerivedWhenFinalCleared(draft: BillDraft): BillDraft = draft.copy(
+        amounts = draft.amounts.copy(
+            final = "",
+            unitPrice = "",
+            original = if (draft.originalEntered) draft.amounts.original else "",
+            originalUnit = if (draft.originalEntered) draft.amounts.originalUnit else "",
+            discount = if (draft.discountEntered) draft.amounts.discount else "",
+            rate = "",
+        ),
+        finalEntered = false,
+        originalSideBasis = if (draft.originalEntered) draft.originalSideBasis else PricingSideBasis.TOTAL,
+    )
+
     fun editAmount(field: AmountField, text: String): BillDraft {
-        val next = copy(amounts = if (field == AmountField.ORIGINAL) amounts.copy(original = text) else amounts)
-        val input = next.calculationInput()
-        val edited = if (field == AmountField.ORIGINAL && pricingMode == BillPricingMode.UNIT_PRICE)
-            input.edit(AmountField.FINAL, amounts.final, type)
-        else input.edit(field, if (field == AmountField.ORIGINAL) input.original else text, type)
-        return next.copy(amounts = edited.copy(original = next.amounts.original))
+        val settledQtyDerived = if (quantity.isNotBlank() && field != AmountField.ORIGINAL_UNIT && field != AmountField.UNIT_PRICE) false else quantityDerived
+        if (type != BillType.EXPENSE) {
+            return when (field) {
+                AmountField.UNIT_PRICE -> {
+                    val reverseQty = shouldReverseQuantity(field)
+                    val next = copy(amounts = amounts.copy(unitPrice = text, last = field), pricingError = null)
+                    if (reverseQty) {
+                        val final = BillMoney.cents(amounts.final)?.takeIf { it > 0L }
+                        if (text.isBlank()) return next.copy(quantity = "", quantityDerived = true)
+                        val unit = BillMoney.cents(text)?.takeIf { it > 0L }
+                        val qty = if (final != null && unit != null) BillPricing.exactQuantity(final, unit) else null
+                        if (qty == null) next.copy(quantity = "", quantityDerived = true,
+                            pricingError = if (final != null) BillPricingError.QUANTITY_NOT_DIVISIBLE else null)
+                        else next.copy(quantity = qty.toString(), quantityDerived = true)
+                    } else {
+                        val qty = count
+                        val basisNext = next.copy(quantityDerived = false, paidSideBasis = PricingSideBasis.UNIT)
+                        if (text.isBlank()) return basisNext.copy(
+                            amounts = basisNext.amounts.copy(final = ""),
+                            finalEntered = false,
+                        )
+                        val unit = BillMoney.cents(text)
+                        val final = if (qty != null && unit != null) BillPricing.total(unit, qty) else null
+                        when {
+                            unit == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(final = ""),
+                                finalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE,
+                            )
+                            qty != null && final == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(final = ""),
+                                finalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OVERFLOW,
+                            )
+                            final != null -> basisNext.copy(amounts = basisNext.amounts.copy(final = BillMoney.input(final)),
+                                finalEntered = true)
+                            else -> basisNext.copy(finalEntered = true)
+                        }
+                    }
+                }
+                else -> {
+                    val final = BillMoney.cents(text)
+                    copy(
+                        amounts = amounts.copy(
+                            final = text,
+                            unitPrice = exactUnitText(final, count),
+                            last = AmountField.FINAL,
+                        ),
+                        finalEntered = text.isNotBlank(),
+                        paidSideBasis = PricingSideBasis.TOTAL,
+                        quantityDerived = settledQtyDerived,
+                        pricingError = null,
+                    )
+                }
+            }
+        }
+        return when (field) {
+            AmountField.ORIGINAL -> {
+                val next = copy(
+                    amounts = amounts.copy(original = text, last = field),
+                    originalSideBasis = PricingSideBasis.TOTAL,
+                    quantityDerived = settledQtyDerived,
+                    pricingError = null,
+                )
+                if (text.isBlank()) {
+                    clearDerivedWhenOriginalCleared(next)
+                } else {
+                    val original = BillMoney.cents(text)
+                    if (original == null || original <= 0L) {
+                        next.copy(
+                            amounts = next.amounts.copy(originalUnit = "", rate = ""),
+                            originalEntered = true,
+                        )
+                    } else next.applyFromOriginal(original, keepOriginalUnit = false)
+                }
+            }
+            AmountField.ORIGINAL_UNIT -> {
+                val reverseQty = shouldReverseQuantity(field)
+                val next = copy(amounts = amounts.copy(originalUnit = text, last = field), pricingError = null)
+                if (reverseQty) {
+                    val original = effectiveOriginalTotal
+                    if (text.isBlank()) return next.copy(quantity = "", quantityDerived = true, amounts = next.amounts.copy(unitPrice = ""))
+                    val unit = BillMoney.cents(text)?.takeIf { it > 0L }
+                    val qty = if (original != null && unit != null) BillPricing.exactQuantity(original, unit) else null
+                    if (qty == null) {
+                        next.copy(
+                            quantity = "",
+                            quantityDerived = true,
+                            amounts = next.amounts.copy(unitPrice = ""),
+                            pricingError = if (original != null) BillPricingError.QUANTITY_NOT_DIVISIBLE else null,
+                        )
+                    } else {
+                        val final = BillMoney.cents(next.amounts.final)
+                        next.copy(
+                            quantity = qty.toString(),
+                            quantityDerived = true,
+                            amounts = next.amounts.copy(unitPrice = exactUnitText(final, qty)),
+                        )
+                    }
+                } else {
+                    val qty = count
+                    val basisNext = next.copy(originalSideBasis = PricingSideBasis.UNIT, quantityDerived = false)
+                    if (text.isBlank()) {
+                        clearDerivedWhenOriginalCleared(basisNext)
+                    } else {
+                        val unit = BillMoney.cents(text)
+                        val original = if (qty != null && unit != null) BillPricing.total(unit, qty) else null
+                        when {
+                            unit == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(original = "", rate = ""),
+                                originalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE,
+                            )
+                            qty != null && original == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(original = "", rate = ""),
+                                originalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OVERFLOW,
+                            )
+                            original != null && original > 0L -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(original = BillMoney.input(original)),
+                            ).applyFromOriginal(original, keepOriginalUnit = true)
+                            else -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(original = original?.let(BillMoney::input).orEmpty(), rate = ""),
+                                originalEntered = true,
+                            )
+                        }
+                    }
+                }
+            }
+            AmountField.FINAL -> {
+                val next = copy(
+                    amounts = amounts.copy(final = text, last = field),
+                    paidSideBasis = PricingSideBasis.TOTAL,
+                    quantityDerived = settledQtyDerived,
+                    pricingError = null,
+                )
+                if (text.isBlank()) {
+                    clearDerivedWhenFinalCleared(next)
+                } else {
+                    val final = BillMoney.cents(text)
+                    if (final == null) next.copy(amounts = next.amounts.copy(unitPrice = "", rate = ""), finalEntered = true)
+                    else next.applyFromFinal(final, keepUnitPrice = false)
+                }
+            }
+            AmountField.UNIT_PRICE -> {
+                val reverseQty = shouldReverseQuantity(field)
+                val next = copy(amounts = amounts.copy(unitPrice = text, last = field), pricingError = null)
+                if (reverseQty) {
+                    val final = BillMoney.cents(amounts.final)?.takeIf { it > 0L }
+                    if (text.isBlank()) return next.copy(quantity = "", quantityDerived = true, amounts = next.amounts.copy(originalUnit = ""))
+                    val unit = BillMoney.cents(text)?.takeIf { it > 0L }
+                    val qty = if (final != null && unit != null) BillPricing.exactQuantity(final, unit) else null
+                    if (qty == null) {
+                        next.copy(
+                            quantity = "",
+                            quantityDerived = true,
+                            amounts = next.amounts.copy(originalUnit = ""),
+                            pricingError = if (final != null) BillPricingError.QUANTITY_NOT_DIVISIBLE else null,
+                        )
+                    } else {
+                        val original = effectiveOriginalTotal
+                        next.copy(
+                            quantity = qty.toString(),
+                            quantityDerived = true,
+                            amounts = next.amounts.copy(originalUnit = exactUnitText(original, qty)),
+                        )
+                    }
+                } else {
+                    val qty = count
+                    val basisNext = next.copy(paidSideBasis = PricingSideBasis.UNIT, quantityDerived = false)
+                    if (text.isBlank()) {
+                        clearDerivedWhenFinalCleared(basisNext)
+                    } else {
+                        val unit = BillMoney.cents(text)
+                        val final = if (qty != null && unit != null) BillPricing.total(unit, qty) else null
+                        when {
+                            unit == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(final = "", rate = ""),
+                                finalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE,
+                            )
+                            qty != null && final == null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(final = "", rate = ""),
+                                finalEntered = true,
+                                pricingError = BillPricingError.AMOUNT_OVERFLOW,
+                            )
+                            final != null -> basisNext.copy(
+                                amounts = basisNext.amounts.copy(final = BillMoney.input(final)),
+                            ).applyFromFinal(final, keepUnitPrice = true)
+                            else -> basisNext.copy(finalEntered = true)
+                        }
+                    }
+                }
+            }
+            AmountField.DISCOUNT -> {
+                val next = copy(
+                    amounts = amounts.copy(discount = text, last = field),
+                    quantityDerived = settledQtyDerived,
+                    pricingError = null,
+                )
+                val qty = count
+                if (text.isBlank()) {
+                    val cleared = next.copy(discountEntered = false)
+                    return when {
+                        originalEntered -> {
+                            val original = BillMoney.cents(cleared.amounts.original)?.takeIf { it > 0L }
+                            if (original != null) cleared.copy(
+                                amounts = cleared.amounts.copy(
+                                    final = BillMoney.input(original),
+                                    unitPrice = exactUnitText(original, qty),
+                                    rate = "",
+                                ),
+                                finalEntered = false,
+                                paidSideBasis = PricingSideBasis.TOTAL,
+                            ) else cleared
+                        }
+                        finalEntered -> cleared.copy(
+                            amounts = cleared.amounts.copy(original = "", originalUnit = "", rate = ""),
+                            originalEntered = false,
+                            originalSideBasis = PricingSideBasis.TOTAL,
+                        )
+                        else -> cleared.copy(amounts = cleared.amounts.copy(rate = ""))
+                    }
+                }
+                val discount = BillMoney.cents(text)
+                val marked = next.copy(discountEntered = true)
+                if (discount == null) return marked
+                when {
+                    originalEntered -> {
+                        val original = BillMoney.cents(marked.amounts.original)?.takeIf { it > 0L }
+                        if (original != null && discount <= original) {
+                            val final = original - discount
+                            marked.copy(
+                                amounts = marked.amounts.copy(
+                                    final = BillMoney.input(final),
+                                    unitPrice = exactUnitText(final, qty),
+                                    rate = BillMoney.rateInput(original, final),
+                                ),
+                                finalEntered = false,
+                                paidSideBasis = PricingSideBasis.TOTAL,
+                            )
+                        } else {
+                            marked.copy(
+                                amounts = marked.amounts.copy(rate = ""),
+                                pricingError = if (original != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                            )
+                        }
+                    }
+                    finalEntered -> {
+                        val final = BillMoney.cents(marked.amounts.final)
+                        val original = final?.let { BillPricing.sum(it, discount) }
+                        when {
+                            final == null -> marked
+                            original == null -> marked.copy(pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                            original <= 0L -> marked.copy(
+                                amounts = marked.amounts.copy(original = "", originalUnit = "", rate = ""),
+                                originalEntered = false,
+                                originalSideBasis = PricingSideBasis.TOTAL,
+                            )
+                            else -> marked.copy(
+                                amounts = marked.amounts.copy(
+                                    original = BillMoney.input(original),
+                                    originalUnit = exactUnitText(original, qty),
+                                    rate = BillMoney.rateInput(original, final),
+                                ),
+                                originalEntered = false,
+                                originalSideBasis = PricingSideBasis.TOTAL,
+                            )
+                        }
+                    }
+                    else -> marked
+                }
+            }
+            AmountField.RATE -> {
+                val next = copy(
+                    amounts = amounts.copy(rate = text, last = field),
+                    quantityDerived = settledQtyDerived,
+                )
+                if (text.isBlank()) return next
+                val rate = BillMoney.rate(text) ?: return next
+                val cleared = next.copy(pricingError = null)
+                val qty = count
+                if (originalEntered || (!finalEntered && amounts.original.isNotBlank())) {
+                    val original = BillMoney.cents(cleared.amounts.original)?.takeIf { it > 0L } ?: return cleared
+                    val final = BillMoney.final(original, rate)
+                    val discount = original - final
+                    cleared.copy(
+                        amounts = cleared.amounts.copy(
+                            final = BillMoney.input(final),
+                            discount = if (discount > 0L) BillMoney.input(discount) else "",
+                            unitPrice = exactUnitText(final, qty),
+                        ),
+                        discountEntered = discount > 0L,
+                        finalEntered = false,
+                        paidSideBasis = PricingSideBasis.TOTAL,
+                    )
+                } else if (finalEntered) {
+                    val final = BillMoney.cents(cleared.amounts.final)?.takeIf { it > 0L } ?: return cleared
+                    if (rate.compareTo(java.math.BigDecimal.ZERO) == 0) {
+                        return cleared.copy(pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE)
+                    }
+                    val original = BillMoney.originalFromFinal(final, rate)
+                        ?: return cleared.copy(pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                    val discount = original - final
+                    cleared.copy(
+                        amounts = cleared.amounts.copy(
+                            original = BillMoney.input(original),
+                            originalUnit = exactUnitText(original, qty),
+                            discount = if (discount > 0L) BillMoney.input(discount) else "",
+                        ),
+                        originalEntered = false,
+                        discountEntered = false,
+                        originalSideBasis = PricingSideBasis.TOTAL,
+                    )
+                } else cleared
+            }
+        }
     }
+
     fun withQuantity(text: String): BillDraft {
-        val next = copy(quantity = text)
-        return if (type == BillType.EXPENSE) next.editAmount(AmountField.ORIGINAL, amounts.original) else next
+        val next = copy(quantity = text, amounts = amounts.copy(last = AmountField.ORIGINAL), pricingError = null)
+        if (text.isBlank()) return next.copy(quantityDerived = true)
+        val qty = BillPricing.quantity(text) ?: return next.copy(quantityDerived = false)
+        val base = next.copy(quantityDerived = false)
+        if (type != BillType.EXPENSE) {
+            return if (paidSideBasis == PricingSideBasis.UNIT && amounts.unitPrice.isNotBlank()) {
+                val unit = BillMoney.cents(amounts.unitPrice)
+                val final = unit?.let { BillPricing.total(it, qty) }
+                when {
+                    unit == null -> base.copy(amounts = base.amounts.copy(final = ""), pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE)
+                    final == null -> base.copy(amounts = base.amounts.copy(final = ""), pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                    else -> base.copy(amounts = base.amounts.copy(final = BillMoney.input(final)), finalEntered = true)
+                }
+            } else {
+                val final = BillMoney.cents(amounts.final)
+                base.copy(amounts = base.amounts.copy(unitPrice = exactUnitText(final, qty)))
+            }
+        }
+        // 原价侧：若用户以原单价为主则按数量缩放，否则暂缓刷新直到实付侧确定。
+        var working = base
+        var originalScaled = false
+        if (originalSideBasis == PricingSideBasis.UNIT && working.amounts.originalUnit.isNotBlank()) {
+            val origUnit = BillMoney.cents(working.amounts.originalUnit)
+                ?: return working.copy(amounts = working.amounts.copy(original = "", rate = ""), pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE)
+            val original = BillPricing.total(origUnit, qty)
+                ?: return working.copy(amounts = working.amounts.copy(original = "", rate = ""), pricingError = BillPricingError.AMOUNT_OVERFLOW)
+            working = working.copy(
+                amounts = working.amounts.copy(original = BillMoney.input(original)),
+                originalEntered = true,
+            )
+            originalScaled = true
+        }
+        // 实付侧：若以折后单价为主则按数量缩放；否则按整单优惠或固定实付刷新。
+        if (paidSideBasis == PricingSideBasis.UNIT && working.amounts.unitPrice.isNotBlank()) {
+            val unit = BillMoney.cents(working.amounts.unitPrice)
+                ?: return working.copy(amounts = working.amounts.copy(final = "", rate = ""), pricingError = BillPricingError.AMOUNT_OUT_OF_RANGE)
+            val final = BillPricing.total(unit, qty)
+                ?: return working.copy(amounts = working.amounts.copy(final = "", rate = ""), pricingError = BillPricingError.AMOUNT_OVERFLOW)
+            working = working.copy(
+                amounts = working.amounts.copy(final = BillMoney.input(final)),
+                finalEntered = true,
+            )
+            return when {
+                working.originalEntered -> {
+                    val original = BillMoney.cents(working.amounts.original)
+                    if (original != null && original > 0L && final <= original) {
+                        val discount = original - final
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                originalUnit = if (originalScaled) working.amounts.originalUnit else exactUnitText(original, qty),
+                                discount = if (discount > 0L) BillMoney.input(discount) else "",
+                                rate = BillMoney.rateInput(original, final),
+                            ),
+                            discountEntered = false,
+                        )
+                    } else {
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                originalUnit = if (originalScaled) working.amounts.originalUnit else exactUnitText(original, qty),
+                                discount = "",
+                                rate = "",
+                            ),
+                            pricingError = if (original != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                        )
+                    }
+                }
+                working.discountEntered -> {
+                    val discount = working.discountCents()
+                    val original = discount?.let { BillPricing.sum(final, it) }
+                    when {
+                        discount == null -> working
+                        original == null -> working.copy(pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                        original > 0L -> working.copy(
+                            amounts = working.amounts.copy(
+                                original = BillMoney.input(original),
+                                originalUnit = exactUnitText(original, qty),
+                                rate = BillMoney.rateInput(original, final),
+                            ),
+                            originalEntered = false,
+                            originalSideBasis = PricingSideBasis.TOTAL,
+                        )
+                        else -> working
+                    }
+                }
+                else -> {
+                    // 仅由折后单价（或反向折扣）驱动时：若存在有效折扣率则同步重算原价，否则清理过时的派生原价。
+                    val rate = working.amounts.rate.takeIf { it.isNotBlank() }?.let(BillMoney::rate)
+                    if (rate != null && rate.compareTo(java.math.BigDecimal.ZERO) > 0 && final > 0L) {
+                        val derivedOriginal = BillMoney.originalFromFinal(final, rate)
+                            ?: return working.copy(pricingError = BillPricingError.AMOUNT_OVERFLOW)
+                        val discount = derivedOriginal - final
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                original = BillMoney.input(derivedOriginal),
+                                originalUnit = exactUnitText(derivedOriginal, qty),
+                                discount = if (discount > 0L) BillMoney.input(discount) else "",
+                            ),
+                            originalEntered = false,
+                            originalSideBasis = PricingSideBasis.TOTAL,
+                        )
+                    } else {
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                original = "",
+                                originalUnit = "",
+                                discount = "",
+                                rate = "",
+                            ),
+                            originalEntered = false,
+                            originalSideBasis = PricingSideBasis.TOTAL,
+                        )
+                    }
+                }
+            }
+        }
+        if (originalScaled) {
+            val original = BillMoney.cents(working.amounts.original)?.takeIf { it > 0L } ?: return working
+            return when {
+                working.discountEntered -> {
+                    val discount = working.discountCents()
+                    if (discount != null && discount <= original) {
+                        val final = original - discount
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                final = BillMoney.input(final),
+                                unitPrice = exactUnitText(final, qty),
+                                rate = BillMoney.rateInput(original, final),
+                            ),
+                            finalEntered = false,
+                            paidSideBasis = PricingSideBasis.TOTAL,
+                        )
+                    } else {
+                        working.copy(
+                            amounts = working.amounts.copy(rate = ""),
+                            pricingError = if (discount != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                        )
+                    }
+                }
+                working.finalEntered -> {
+                    val final = BillMoney.cents(working.amounts.final)
+                    if (final != null && final <= original) {
+                        val discount = original - final
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                discount = if (discount > 0L) BillMoney.input(discount) else "",
+                                unitPrice = exactUnitText(final, qty),
+                                rate = BillMoney.rateInput(original, final),
+                            ),
+                            discountEntered = false,
+                        )
+                    } else {
+                        working.copy(
+                            amounts = working.amounts.copy(
+                                discount = "",
+                                unitPrice = exactUnitText(final, qty),
+                                rate = "",
+                            ),
+                            pricingError = if (final != null) BillPricingError.AMOUNT_OUT_OF_RANGE else null,
+                        )
+                    }
+                }
+                else -> working.copy(
+                    amounts = working.amounts.copy(
+                        final = BillMoney.input(original),
+                        discount = "",
+                        unitPrice = exactUnitText(original, qty),
+                        rate = "",
+                    ),
+                    finalEntered = false,
+                    discountEntered = false,
+                    paidSideBasis = PricingSideBasis.TOTAL,
+                )
+            }
+        }
+        val original = working.effectiveOriginalTotal
+        val final = BillMoney.cents(working.amounts.final)
+        return working.copy(
+            amounts = working.amounts.copy(
+                originalUnit = exactUnitText(original, qty),
+                unitPrice = exactUnitText(final, qty),
+            ),
+        )
     }
-    fun withPricingMode(mode: BillPricingMode): BillDraft {
-        if (mode == pricingMode) return this
-        val totals = values()
-        val final = totals?.final?.let { if (mode == BillPricingMode.TOTAL_DISCOUNT) it
-            else count?.takeIf { count -> it % count == 0L }?.let { count -> it / count } }
-        val next = copy(pricingMode = mode, amounts = amounts.copy(final = final?.let(BillMoney::input).orEmpty()))
-        return next.editAmount(AmountField.FINAL, next.amounts.final)
-    }
-    fun editFinalTotal(text: String): BillDraft = withPricingMode(BillPricingMode.TOTAL_DISCOUNT).editAmount(AmountField.FINAL, text)
+
+    fun editFinalTotal(text: String): BillDraft = editAmount(AmountField.FINAL, text)
     val requiresAccount get() = type == BillType.STORED_VALUE_USE || type == BillType.EXPENSE && recharge
     val isTransport get() = type != BillType.INCOME && category == "transport"
     val isUtility get() = type != BillType.INCOME && category == "utility"
     val isGroupBuy get() = type == BillType.EXPENSE && category == "groupBuy"
     val valid get() = title.trim().isNotEmpty() && values() != null &&
         (!requiresAccount || accountId != null) && (!isGroupBuy || validUntil != null)
+
     fun withType(value: BillType): BillDraft {
         if (value == type) return this
-        val total = values()?.final
-        val unit = total?.let { total -> count?.takeIf { total % it == 0L }?.let { total / it } }
-        val next = copy(type = value, pricingMode = BillPricingMode.TOTAL_DISCOUNT,
+        val total = (values()?.final ?: BillMoney.cents(amounts.final))?.takeIf { it > 0L }
+        val qty = count
+        val unitText = exactUnitText(total, qty)
+        val totalText = total?.let(BillMoney::input).orEmpty()
+        return copy(
+            type = value,
+            pricingMode = BillPricingMode.TOTAL_DISCOUNT,
             category = if ((value == BillType.INCOME) != (type == BillType.INCOME)) {
                 if (value == BillType.INCOME) "salary" else "dining"
             } else category,
-            amounts = AmountInput(original = unit?.let(BillMoney::input).orEmpty()), sourcePricing = null,
+            amounts = AmountInput(
+                original = if (value == BillType.EXPENSE) totalText else "",
+                originalUnit = if (value == BillType.EXPENSE) unitText else "",
+                final = totalText,
+                unitPrice = unitText,
+                discount = "",
+                rate = "",
+                last = AmountField.FINAL,
+            ),
+            sourcePricing = null,
+            originalEntered = value == BillType.EXPENSE && totalText.isNotBlank(),
+            discountEntered = false,
+            finalEntered = totalText.isNotBlank(),
+            originalSideBasis = PricingSideBasis.TOTAL,
+            paidSideBasis = PricingSideBasis.TOTAL,
+            quantityDerived = false,
+            pricingError = null,
             recharge = value == BillType.EXPENSE && recharge,
-            accountId = if (value == BillType.INCOME) null else accountId)
-        return next.editAmount(AmountField.FINAL, (if (value == BillType.EXPENSE) total else unit)?.let(BillMoney::input).orEmpty())
+            accountId = if (value == BillType.INCOME) null else accountId,
+        )
     }
+
     companion object {
         private fun input(record: BillRecord): AmountInput {
-            val originalUnit = record.originalUnitPrice ?: record.amounts.original / record.quantity.coerceAtLeast(1)
-            val perUnit = record.type != BillType.EXPENSE || record.pricingMode == BillPricingMode.UNIT_PRICE
-            val final = if (perUnit) record.unitPrice ?: record.amounts.final / record.quantity.coerceAtLeast(1) else record.amounts.final
-            val base = if (perUnit) originalUnit else record.amounts.original
-            return AmountInput.from(BillAmounts(base, base - final, final)).copy(original = BillMoney.input(originalUnit))
+            val qty = record.quantity.coerceAtLeast(1L)
+            if (record.type != BillType.EXPENSE) {
+                val exactUnit = (record.originalUnitPrice ?: record.unitPrice)
+                    ?.takeIf { BillPricing.total(it, qty) == record.amounts.final }
+                    ?: BillPricing.exactUnit(record.amounts.final, qty)
+                return AmountInput(
+                    final = BillMoney.input(record.amounts.final),
+                    unitPrice = exactUnit?.let(BillMoney::input).orEmpty(),
+                    last = AmountField.FINAL,
+                    companionField = AmountField.FINAL,
+                )
+            }
+            // 不再对旧账单执行截断反除；不能整除时保留空白单价并由界面提示约算单价。
+            val exactOriginalUnit = record.originalUnitPrice
+                ?.takeIf { BillPricing.total(it, qty) == record.amounts.original }
+                ?: BillPricing.exactUnit(record.amounts.original, qty)
+            val exactFinalUnit = record.unitPrice
+                ?.takeIf { BillPricing.total(it, qty) == record.amounts.final }
+                ?: BillPricing.exactUnit(record.amounts.final, qty)
+            return AmountInput(
+                original = BillMoney.input(record.amounts.original),
+                originalUnit = exactOriginalUnit?.let(BillMoney::input).orEmpty(),
+                final = BillMoney.input(record.amounts.final),
+                unitPrice = exactFinalUnit?.let(BillMoney::input).orEmpty(),
+                discount = if (record.amounts.discount > 0L) BillMoney.input(record.amounts.discount) else "",
+                rate = BillMoney.rateInput(record.amounts.original, record.amounts.final),
+                last = AmountField.FINAL,
+                companionField = AmountField.FINAL,
+            )
         }
-        fun from(record: BillRecord, duplicate: Boolean = false, now: Long = System.currentTimeMillis()) = BillDraft(
-            id = if (duplicate) UUID.randomUUID().toString() else record.id, revision = if (duplicate) null else record.revision,
-            title = record.title, amounts = input(record), type = record.type,
-            quantity = record.quantity.toString(), pricingMode = record.pricingMode,
-            sourcePricing = BillPricingSource(record.quantity, record.type, input(record), record.amounts,
-                record.pricingMode, record.originalUnitPrice, record.unitPrice),
-            category = record.category, payment = record.payment, occurredAt = if (duplicate) now else record.occurredAt,
-            note = record.note.orEmpty(), start = record.startLocation.orEmpty(), end = record.endLocation.orEmpty(),
-            lines = record.transportLines.orEmpty(), utilityNumber = record.utilityAccountNumber.orEmpty(), validUntil = record.validUntil,
-            recharge = record.type == BillType.EXPENSE && record.accountId != null, accountId = record.accountId,
-            imageAssetId = record.imageAssetId, imageSourceId = record.id, hasImage = record.hasImage)
+        fun from(record: BillRecord, duplicate: Boolean = false, now: Long = System.currentTimeMillis()): BillDraft {
+            val qty = record.quantity.coerceAtLeast(1L)
+            val amounts = input(record)
+            val originalByUnit = record.type == BillType.EXPENSE && qty > 1L &&
+                record.originalUnitPrice != null && BillPricing.total(record.originalUnitPrice, qty) == record.amounts.original
+            val paidByUnit = qty > 1L && when {
+                record.type == BillType.EXPENSE -> record.pricingMode == BillPricingMode.UNIT_PRICE &&
+                    record.unitPrice != null && BillPricing.total(record.unitPrice, qty) == record.amounts.final
+                else -> (record.originalUnitPrice ?: record.unitPrice)
+                    ?.let { BillPricing.total(it, qty) == record.amounts.final } == true
+            }
+            return BillDraft(
+                id = if (duplicate) UUID.randomUUID().toString() else record.id,
+                revision = if (duplicate) null else record.revision,
+                title = record.title,
+                amounts = amounts,
+                type = record.type,
+                quantity = record.quantity.toString(),
+                pricingMode = record.pricingMode,
+                sourcePricing = BillPricingSource(
+                    record.quantity, record.type, amounts, record.amounts,
+                    record.pricingMode, record.originalUnitPrice, record.unitPrice,
+                ),
+                originalEntered = record.type == BillType.EXPENSE,
+                discountEntered = record.type == BillType.EXPENSE && record.amounts.discount > 0L && !paidByUnit,
+                finalEntered = record.type != BillType.EXPENSE || paidByUnit || record.amounts.discount == 0L,
+                originalSideBasis = if (originalByUnit) PricingSideBasis.UNIT else PricingSideBasis.TOTAL,
+                paidSideBasis = if (paidByUnit) PricingSideBasis.UNIT else PricingSideBasis.TOTAL,
+                category = record.category,
+                payment = record.payment,
+                occurredAt = if (duplicate) now else record.occurredAt,
+                note = record.note.orEmpty(),
+                start = record.startLocation.orEmpty(),
+                end = record.endLocation.orEmpty(),
+                lines = record.transportLines.orEmpty(),
+                utilityNumber = record.utilityAccountNumber.orEmpty(),
+                validUntil = record.validUntil,
+                recharge = record.type == BillType.EXPENSE && record.accountId != null,
+                accountId = record.accountId,
+                imageAssetId = record.imageAssetId,
+                imageSourceId = record.id,
+                hasImage = record.hasImage,
+            )
+        }
     }
 }
 

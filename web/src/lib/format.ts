@@ -19,7 +19,7 @@ const labels: Record<string, string> = {
   updated_at: '修改时间',
   amount_cents: '金额',
   original_amount_cents: '原价合计',
-  discount_amount_cents: '优惠合计',
+  discount_amount_cents: '优惠',
   final_amount_cents: '实付合计',
   balance_cents: '余额',
   transaction_type: '交易类型',

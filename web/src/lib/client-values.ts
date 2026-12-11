@@ -40,7 +40,7 @@ const mappings: Record<string, Labels> = {
   'bills.payment_method': payment,
   'bills.pricing_mode': {
     totalDiscount: ['整单优惠', 'Whole-bill discount'],
-    unitPrice: ['优惠后单价', 'Discounted unit price'],
+    unitPrice: ['折后单价', 'Discounted unit price'],
   },
   'bills.transaction_type': {
     expense: ['支出', 'Expense'],

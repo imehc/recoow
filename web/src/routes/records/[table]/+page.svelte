@@ -279,6 +279,9 @@
                   </a>
                   <div class="record-subtitle">
                     <span class="record-id">{row.id}</span>
+                    {#if table === 'bills' && Number(row.snapshot?.quantity) > 1}
+                      <span class="record-id">×{String(row.snapshot?.quantity)}</span>
+                    {/if}
                   </div>
                 </td>
                 {#each businessFields as key (key)}

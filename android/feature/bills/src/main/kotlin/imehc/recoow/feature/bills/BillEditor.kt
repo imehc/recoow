@@ -32,16 +32,19 @@ import java.io.File
     var attempted by rememberSaveable { mutableStateOf(false) }
     val titleError = if (attempted && draft.title.isBlank()) stringResource(CommonR.string.record_field_required) else null
     val amountMissing = draft.values() == null
-    val multiple = (draft.count ?: 1) > 1
-    val originalMissing = draft.type == BillType.EXPENSE && (BillMoney.cents(draft.amounts.original) ?: 0L) <= 0L
+    val expandedUnits = draft.showUnitFields
     val finalMissing = draft.type != BillType.EXPENSE && (BillMoney.cents(draft.amounts.final) ?: 0L) <= 0L
-    val rateInvalid = draft.type == BillType.EXPENSE && draft.amounts.last == AmountField.RATE && BillMoney.rate(draft.amounts.rate) == null
-    val rateError = if (rateInvalid && (draft.amounts.rate.isNotBlank() || attempted)) stringResource(R.string.rate_invalid) else null
-    val amountError = when {
-        !attempted || !amountMissing -> null
-        originalMissing -> stringResource(R.string.amount_original_required)
+    val expenseMissing = draft.type == BillType.EXPENSE && draft.amounts.original.isBlank() && draft.amounts.final.isBlank()
+    val rateError = if (draft.rateInvalid) stringResource(R.string.rate_invalid) else null
+    val liveAmountError = when (draft.pricingError) {
+        BillPricingError.AMOUNT_OUT_OF_RANGE -> stringResource(R.string.amount_invalid)
+        BillPricingError.AMOUNT_OVERFLOW -> stringResource(R.string.amount_overflow)
+        else -> null
+    }
+    val amountError = liveAmountError ?: when {
+        !attempted || !amountMissing || draft.count == null || draft.pricingError != null || draft.rateInvalid -> null
+        expenseMissing -> stringResource(R.string.amount_required)
         finalMissing -> stringResource(CommonR.string.record_field_required)
-        rateInvalid -> null
         else -> stringResource(R.string.amount_invalid)
     }
     val accountError = if (attempted && draft.requiresAccount && draft.accountId == null) stringResource(CommonR.string.record_field_choose) else null
@@ -94,75 +97,77 @@ import java.io.File
             }
             item {
                 RecordFormSection(stringResource(R.string.bill_amount_section)) {
-                    if (draft.type == BillType.EXPENSE) {
-                        SecondaryTabRow(
-                            selectedTabIndex = BillPricingMode.entries.indexOf(draft.pricingMode),
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                            divider = { RecordFormDivider() },
-                        ) {
-                            BillPricingMode.entries.forEach { mode ->
-                                Tab(
-                                    selected = draft.pricingMode == mode,
-                                    onClick = { viewModel.update(draft.withPricingMode(mode)) },
-                                    enabled = enabled,
-                                    modifier = Modifier.testTag("bill_pricing_mode_${mode.wire}"),
-                                    text = { Text(stringResource(if (mode == BillPricingMode.TOTAL_DISCOUNT) R.string.total_discount else R.string.discounted_unit)) },
-                                )
-                            }
-                        }
-                    }
                     RecordFormText(stringResource(R.string.quantity), draft.quantity,
                         { viewModel.update(draft.withQuantity(it)) }, enabled = enabled,
                         keyboard = KeyboardType.Number, tag = "bill_quantity",
-                        error = if (draft.count == null) stringResource(R.string.quantity_invalid) else null)
+                        error = when {
+                            draft.pricingError == BillPricingError.QUANTITY_NOT_DIVISIBLE -> stringResource(R.string.quantity_not_divisible)
+                            draft.count == null && (draft.quantity.isNotBlank() || attempted) -> stringResource(R.string.quantity_invalid)
+                            else -> null
+                        })
+                    if (draft.quantity.isBlank() && !attempted && draft.pricingError != BillPricingError.QUANTITY_NOT_DIVISIBLE) {
+                        RecordFormHint(stringResource(R.string.quantity_reverse_hint))
+                    }
                     RecordFormDivider()
                     if (draft.type == BillType.EXPENSE) {
-                        AmountRow(draft, AmountField.ORIGINAL, if (multiple) R.string.original_unit else R.string.original, enabled, viewModel, amountError.takeIf { originalMissing })
+                        if (expandedUnits) {
+                            AmountRow(
+                                draft, AmountField.ORIGINAL_UNIT, R.string.original_unit, enabled, viewModel,
+                                placeholder = draft.approxOriginalUnit?.let { stringResource(R.string.approx_unit_price, money(it, locale)) },
+                            )
+                            RecordFormDivider()
+                        }
+                        val originalLabel = when {
+                            draft.recharge && expandedUnits -> R.string.original_total_face
+                            draft.recharge -> R.string.original_face
+                            expandedUnits -> R.string.original_total
+                            else -> R.string.original_plain
+                        }
+                        AmountRow(
+                            draft, AmountField.ORIGINAL, originalLabel, enabled, viewModel,
+                            placeholder = draft.implicitOriginalPlaceholder?.let { stringResource(R.string.same_as_paid_placeholder, money(it, locale)) },
+                        )
                         RecordFormDivider()
-                    }
-                    if (draft.type != BillType.EXPENSE || draft.pricingMode == BillPricingMode.UNIT_PRICE) {
-                        AmountRow(draft, AmountField.FINAL, if (draft.type == BillType.EXPENSE) R.string.discounted_unit
-                        else if (multiple) R.string.unit_price else if (draft.type == BillType.INCOME) R.string.amount else R.string.deduction,
-                            enabled, viewModel, amountError.takeIf { finalMissing })
-                        RecordFormDivider()
-                    }
-                    if (draft.type == BillType.EXPENSE) {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Bottom) {
-                            AmountRow(draft, AmountField.DISCOUNT,
-                                if (draft.pricingMode == BillPricingMode.UNIT_PRICE) R.string.unit_discount else R.string.total_discount,
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
+                            AmountRow(draft, AmountField.DISCOUNT, R.string.discount_short,
                                 enabled, viewModel, modifier = Modifier.weight(1f), stackedLabel = true)
                             VerticalDivider(Modifier.fillMaxHeight().padding(vertical = 8.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant)
                             AmountRow(draft, AmountField.RATE, R.string.rate, enabled, viewModel,
                                 error = rateError, modifier = Modifier.weight(1f), stackedLabel = true)
                         }
-                    }
-                    if (multiple && draft.type == BillType.EXPENSE) {
-                        draft.originalTotal?.let { total ->
+                        if (expandedUnits) {
                             RecordFormDivider()
-                            RecordFormValue(stringResource(R.string.original_total), money(total, locale))
+                            AmountRow(
+                                draft, AmountField.UNIT_PRICE, R.string.discounted_unit, enabled, viewModel,
+                                placeholder = draft.approxUnitPrice?.let { stringResource(R.string.approx_unit_price, money(it, locale)) },
+                            )
                         }
-                    }
-                    if (draft.type == BillType.EXPENSE) {
                         RecordFormDivider()
-                        RecordFormText(stringResource(if (multiple) R.string.final_total else R.string.final_amount),
-                            if (draft.pricingMode == BillPricingMode.TOTAL_DISCOUNT) draft.amounts.final else draft.values()?.final?.let(BillMoney::input).orEmpty(),
+                        RecordFormText(stringResource(if (expandedUnits) R.string.final_total else R.string.final_amount),
+                            draft.amounts.final,
                             { viewModel.update(draft.editFinalTotal(it)) }, enabled = enabled,
                             keyboard = KeyboardType.Decimal, tag = "bill_final_total")
-                        if (draft.pricingMode == BillPricingMode.UNIT_PRICE) {
+                    } else {
+                        if (expandedUnits) {
+                            AmountRow(
+                                draft, AmountField.UNIT_PRICE, R.string.unit_price, enabled, viewModel,
+                                placeholder = draft.approxUnitPrice?.let { stringResource(R.string.approx_unit_price, money(it, locale)) },
+                            )
                             RecordFormDivider()
-                            RecordFormHint(stringResource(R.string.total_adjustment_hint))
                         }
-                    } else if (multiple && draft.type != BillType.EXPENSE) {
-                        draft.values()?.let { totals ->
-                            RecordFormDivider()
-                            RecordFormValue(stringResource(R.string.amount_total), money(totals.final, locale))
+                        val nonExpenseLabel = when {
+                            draft.type == BillType.INCOME && expandedUnits -> R.string.amount_total
+                            draft.type == BillType.INCOME -> R.string.amount
+                            expandedUnits -> R.string.deduction_total
+                            else -> R.string.deduction
                         }
+                        AmountRow(draft, AmountField.FINAL, nonExpenseLabel, enabled, viewModel,
+                            error = amountError.takeIf { finalMissing })
                     }
-                    if (amountError != null && !originalMissing && !finalMissing) {
+                    if (amountError != null && !finalMissing) {
                         RecordFormDivider()
-                        RecordFormHint(amountError)
+                        RecordFormHint(amountError, error = true)
                     }
                 }
             }
@@ -237,14 +242,16 @@ import java.io.File
 }
 
 @Composable private fun AmountRow(draft: BillDraft, field: AmountField, label: Int, enabled: Boolean, viewModel: BillsViewModel,
-    error: String? = null, modifier: Modifier = Modifier, stackedLabel: Boolean = false) {
+    error: String? = null, placeholder: String? = null, modifier: Modifier = Modifier, stackedLabel: Boolean = false) {
     val value = when (field) {
         AmountField.ORIGINAL -> draft.amounts.original
+        AmountField.ORIGINAL_UNIT -> draft.amounts.originalUnit
         AmountField.FINAL -> draft.amounts.final
+        AmountField.UNIT_PRICE -> draft.amounts.unitPrice
         AmountField.DISCOUNT -> draft.amounts.discount
         AmountField.RATE -> draft.amounts.rate
     }
     RecordFormText(stringResource(label), value, { viewModel.update(draft.editAmount(field, it)) },
-        modifier = modifier, enabled = enabled, keyboard = KeyboardType.Decimal, error = error,
+        modifier = modifier, enabled = enabled, placeholder = placeholder, keyboard = KeyboardType.Decimal, error = error,
         tag = "amount_${field.name.lowercase()}", stackedLabel = stackedLabel)
 }

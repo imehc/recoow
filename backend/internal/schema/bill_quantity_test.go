@@ -40,4 +40,10 @@ func TestBillQuantityUpgradeAndValidation(t *testing.T) {
 			t.Fatalf("accepted quantity %v", invalid)
 		}
 	}
+	snapshot["quantity"] = 3
+	snapshot["pricing_mode"] = "invalidMode"
+	raw, _ = json.Marshal(snapshot)
+	if _, err := registry.Normalize("bills", 4, raw); err == nil {
+		t.Fatalf("accepted invalid pricing_mode")
+	}
 }
