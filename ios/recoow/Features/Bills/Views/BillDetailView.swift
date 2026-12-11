@@ -63,30 +63,46 @@ struct BillDetailView: View {
             }
 
             Section("金额") {
-                LabeledContent("数量", value: String(bill.quantity))
-                if bill.billType == .expense {
-                    LabeledContent("优惠方式", value: AppLocalization.string(bill.pricingMode == BillPricingMode.unitPrice.rawValue ? "优惠后单价" : "整单优惠"))
-                }
                 if bill.quantity > 1 {
-                    if let original = bill.originalUnitPriceCents, bill.billType == .expense {
-                        LabeledContent("原单价", value: AppFormatters.money(cents: original))
-                    }
-                    if let unit = bill.unitPriceCents, bill.billType != .expense || bill.pricingMode == BillPricingMode.unitPrice.rawValue {
-                        LabeledContent(bill.billType == .expense ? "优惠后单价" : "单价", value: AppFormatters.money(cents: unit))
+                    LabeledContent("数量", value: String(bill.quantity))
+                    if bill.billType == .expense {
+                        let exactOriginal = bill.originalUnitPriceCents.flatMap { BillPricing.total(unit: $0, quantity: bill.quantity) == bill.originalAmountCents ? $0 : nil }
+                            ?? BillPricing.exactUnit(total: bill.originalAmountCents, quantity: bill.quantity)
+                        if let exactOriginal {
+                            LabeledContent("原单价", value: AppFormatters.money(cents: exactOriginal))
+                        } else if let approxOriginal = BillPricing.approxUnit(total: bill.originalAmountCents, quantity: bill.quantity) {
+                            LabeledContent("原单价", value: AppLocalization.format("约 %@/件", AppFormatters.money(cents: approxOriginal)))
+                        }
+                        let exactPaid = bill.unitPriceCents.flatMap { BillPricing.total(unit: $0, quantity: bill.quantity) == bill.finalAmountCents ? $0 : nil }
+                            ?? BillPricing.exactUnit(total: bill.finalAmountCents, quantity: bill.quantity)
+                        if let exactPaid {
+                            LabeledContent("折后单价", value: AppFormatters.money(cents: exactPaid))
+                        } else if let approxPaid = BillPricing.approxUnit(total: bill.finalAmountCents, quantity: bill.quantity) {
+                            LabeledContent("折后单价", value: AppLocalization.format("约 %@/件", AppFormatters.money(cents: approxPaid)))
+                        }
+                    } else {
+                        let exactUnit = (bill.originalUnitPriceCents ?? bill.unitPriceCents)
+                            .flatMap { BillPricing.total(unit: $0, quantity: bill.quantity) == bill.finalAmountCents ? $0 : nil }
+                            ?? BillPricing.exactUnit(total: bill.finalAmountCents, quantity: bill.quantity)
+                        if let exactUnit {
+                            LabeledContent("单价", value: AppFormatters.money(cents: exactUnit))
+                        } else if let approxUnit = BillPricing.approxUnit(total: bill.finalAmountCents, quantity: bill.quantity) {
+                            LabeledContent("单价", value: AppLocalization.format("约 %@/件", AppFormatters.money(cents: approxUnit)))
+                        }
                     }
                 }
                 if bill.billType == .expense {
-                    LabeledContent("原价", value: AppFormatters.money(cents: bill.originalAmountCents))
+                    LabeledContent(bill.quantity > 1 ? "原价合计" : "原价", value: AppFormatters.money(cents: bill.originalAmountCents))
                     LabeledContent("优惠", value: AppFormatters.money(cents: bill.discountAmountCents))
-                    LabeledContent("实付") {
+                    LabeledContent(bill.quantity > 1 ? "实付合计" : "实付") {
                         amountText(cents: bill.finalAmountCents, voided: bill.isVoided)
                     }
                 } else if bill.billType == .income {
-                    LabeledContent("金额") {
+                    LabeledContent(bill.quantity > 1 ? "金额合计" : "金额") {
                         amountText(cents: bill.finalAmountCents, voided: bill.isVoided)
                     }
                 } else {
-                    LabeledContent("扣减") {
+                    LabeledContent(bill.quantity > 1 ? "扣减合计" : "扣减") {
                         amountText(cents: bill.finalAmountCents, voided: bill.isVoided)
                     }
                 }

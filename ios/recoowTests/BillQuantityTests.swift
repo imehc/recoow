@@ -121,6 +121,130 @@ final class BillQuantityTests: XCTestCase {
         for text in ["", "0", "-1", "1.5", "1e2", "9223372036854775808"] { XCTAssertNil(BillPricing.quantity(text)) }
     }
 
+    func testPricingDraftUnifiedTotalFirstAndReverseCalculation() throws {
+        // 1. 单件直接填实付即可保存；先填实付再补原价不清空数量。
+        let paidOnly = BillPricingDraft().editingFinalTotal("35")
+        XCTAssertEqual(paidOnly.implicitOriginalPlaceholderCents, 3500)
+        XCTAssertEqual(paidOnly.normalizedAmounts?.original, 3500)
+        XCTAssertEqual(paidOnly.normalizedAmounts?.discount, 0)
+        XCTAssertEqual(paidOnly.normalizedAmounts?.final, 3500)
+        let typingOrig = paidOnly.editingOriginalTotal("4")
+        XCTAssertEqual(typingOrig.quantity, 1)
+        XCTAssertEqual(typingOrig.finalTotalText, "35")
+        XCTAssertEqual(typingOrig.error, .amountOutOfRange)
+        XCTAssertNil(typingOrig.normalizedAmounts)
+        let completed = typingOrig.editingOriginalTotal("40")
+        XCTAssertNil(completed.error)
+        XCTAssertEqual(completed.discountText, "5.00")
+        XCTAssertEqual(completed.normalizedAmounts?.final, 3500)
+
+        // 2. 已有原价和实付时，改优惠保持原价、退格改原价不劫持数量。
+        let base = BillPricingDraft().editingOriginalTotal("100").editingFinalTotal("80")
+        let editedDisc = base.editingDiscount("15")
+        XCTAssertEqual(editedDisc.originalTotalText, "100")
+        XCTAssertEqual(editedDisc.finalTotalText, "85.00")
+        let backspaced = base.editingOriginalTotal("10").editingOriginalTotal("120")
+        XCTAssertEqual(backspaced.quantity, 1)
+        XCTAssertEqual(backspaced.discountText, "40.00")
+
+        // 3. 多件按原单价 + 整单优惠，以及按折后单价缩放。
+        let multi = BillPricingDraft().editingQuantity("3").editingOriginalUnit("20")
+        let coupon = multi.editingDiscount("10")
+        XCTAssertEqual(coupon.normalizedAmounts?.final, 5000)
+        XCTAssertEqual(coupon.savedPricingMode, .totalDiscount)
+        XCTAssertEqual(coupon.approxUnitPriceCents, 1667)
+        XCTAssertEqual(coupon.editingQuantity("4").normalizedAmounts?.final, 7000)
+
+        let byUnit = multi.editingUnitPrice("18")
+        XCTAssertEqual(byUnit.normalizedAmounts?.final, 5400)
+        XCTAssertEqual(byUnit.savedPricingMode, .unitPrice)
+        XCTAssertEqual(byUnit.savedUnitPriceCents, 1800)
+        XCTAssertEqual(byUnit.editingQuantity("4").normalizedAmounts?.final, 7200)
+
+        // 原单价为空时，多位数折后单价逐字输入（"2" -> "25"）不破坏已填优惠。
+        let typingUnit = BillPricingDraft()
+            .editingQuantity("2")
+            .editingDiscount("10")
+            .editingUnitPrice("2")
+            .editingUnitPrice("25")
+        XCTAssertEqual(typingUnit.discountText, "10")
+        XCTAssertEqual(typingUnit.originalTotalText, "60.00")
+        XCTAssertEqual(typingUnit.originalUnitText, "30.00")
+
+        // 4. 不可整除打包价（3 件共 ¥50）直接保存，展示约算单价。
+        let bundle = BillPricingDraft().editingQuantity("3").editingFinalTotal("50")
+        XCTAssertNil(bundle.error)
+        XCTAssertEqual(bundle.approxOriginalUnitCents, 1667)
+        XCTAssertEqual(bundle.approxUnitPriceCents, 1667)
+        XCTAssertEqual(bundle.normalizedAmounts?.final, 5000)
+        XCTAssertNil(bundle.savedOriginalUnitPriceCents)
+        XCTAssertNil(bundle.savedUnitPriceCents)
+
+        // 5. 实付 + 优惠改数量反算单价；清空数量后输入多位数单价反算数量。
+        let paidDisc = BillPricingDraft().editingFinalTotal("50").editingDiscount("10").editingQuantity("3")
+        XCTAssertEqual(paidDisc.originalUnitText, "20.00")
+        XCTAssertEqual(paidDisc.approxUnitPriceCents, 1667)
+        let solvedByOrig = paidDisc.editingQuantity("").editingOriginalUnit("2").editingOriginalUnit("20")
+        XCTAssertEqual(solvedByOrig.quantityText, "3")
+        let badQty = paidDisc.editingQuantity("").editingOriginalUnit("25")
+        XCTAssertEqual(badQty.quantityText, "")
+        XCTAssertEqual(badQty.finalTotalText, "50")
+        XCTAssertEqual(badQty.error, .quantityNotDivisible)
+        XCTAssertNil(badQty.normalizedAmounts)
+
+        let solvedByPaidUnit = BillPricingDraft()
+            .editingFinalTotal("54")
+            .editingDiscount("6")
+            .editingQuantity("")
+            .editingUnitPrice("18")
+        XCTAssertEqual(solvedByPaidUnit.quantityText, "3")
+        XCTAssertEqual(solvedByPaidUnit.originalUnitText, "20.00")
+
+        // 6. 折扣作为一次性计算器（正向截断 + 仅填实付反算原价），改数量不因 rate 残留存错数。
+        let rated = BillPricingDraft().editingQuantity("2").editingOriginalUnit("50").editingRate("8")
+        let afterQty = rated.editingQuantity("3")
+        XCTAssertEqual(afterQty.finalTotalText, "130.00")
+        XCTAssertEqual(afterQty.normalizedAmounts?.final, 13000)
+        let reverseRate = BillPricingDraft().editingFinalTotal("80").editingRate("8")
+        XCTAssertEqual(reverseRate.originalTotalText, "100.00")
+        XCTAssertEqual(reverseRate.discountText, "20.00")
+        let clearedRate = rated.editingRate("")
+        XCTAssertFalse(clearedRate.isRateInvalid)
+        XCTAssertEqual(clearedRate.normalizedAmounts?.final, 8000)
+
+        // 7. 不可整除旧收入账单往返改数量保持精确总价，且非支出不写 unitPriceCents。
+        var legacyIncome = BillRecord.makeNew(title: "旧收入", originalAmountCents: 1000, discountAmountCents: 0,
+            finalAmountCents: 1000, billType: .income, categoryRawValue: "salary", paymentMethod: .cash,
+            note: nil, startLocation: nil, endLocation: nil, transportLines: nil, occurredAt: 1, imageData: nil, deviceID: "test")
+        legacyIncome.quantity = 3
+        let roundTrip = BillPricingDraft(bill: legacyIncome).editingQuantity("4").editingQuantity("3")
+        XCTAssertEqual(roundTrip.normalizedAmounts?.final, 1000)
+        XCTAssertNil(roundTrip.savedUnitPriceCents)
+
+        // 8. 异常单价不静默保存、清空原价清理派生项、反算数量后编辑其他字段退出反算态、0 元切收入清空。
+        XCTAssertNil(multi.editingOriginalUnit(".").normalizedAmounts)
+        XCTAssertNil(multi.editingUnitPrice("1.2.3").normalizedAmounts)
+        let clearedOrig = BillPricingDraft().editingOriginalTotal("100").editingOriginalTotal("")
+        XCTAssertEqual(clearedOrig.finalTotalText, "")
+        XCTAssertNil(clearedOrig.normalizedAmounts)
+        let clearedWithPaid = BillPricingDraft().editingOriginalTotal("100").editingFinalTotal("80").editingOriginalTotal("")
+        XCTAssertEqual(clearedWithPaid.discountText, "")
+        XCTAssertEqual(clearedWithPaid.normalizedAmounts?.final, 8000)
+        let unitRescaled = BillPricingDraft().editingQuantity("3").editingUnitPrice("20").editingQuantity("2")
+        XCTAssertEqual(unitRescaled.originalUnitText, "")
+        XCTAssertEqual(unitRescaled.finalTotalText, "40.00")
+        let revRateRescaled = BillPricingDraft().editingQuantity("2").editingUnitPrice("40").editingRate("8").editingQuantity("3")
+        XCTAssertEqual(revRateRescaled.finalTotalText, "120.00")
+        XCTAssertEqual(revRateRescaled.originalTotalText, "150.00")
+        let afterSolve = BillPricingDraft().editingFinalTotal("60").editingQuantity("").editingUnitPrice("20")
+            .editingFinalTotal("50").editingUnitPrice("18")
+        XCTAssertEqual(afterSolve.quantityText, "3")
+        XCTAssertEqual(afterSolve.finalTotalText, "54.00")
+        let zeroToIncome = BillPricingDraft().editingOriginalTotal("100").editingFinalTotal("0").changingBillType(.income)
+        XCTAssertEqual(zeroToIncome.finalTotalText, "")
+        XCTAssertNil(zeroToIncome.normalizedAmounts)
+    }
+
     func testMigrationAndCopyPreserveTotalsAndDefaultQuantity() throws {
         let queue = try DatabaseQueue()
         try AppMigrator.makeMigrator().migrate(queue, upTo: "v37_client_source")

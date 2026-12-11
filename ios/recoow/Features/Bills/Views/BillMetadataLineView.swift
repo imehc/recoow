@@ -5,6 +5,12 @@ struct BillMetadataLineView: View {
 
     var body: some View {
         MetadataLineView {
+            if bill.quantity > 1 {
+                Text("×\(bill.quantity)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             MetadataItemView(
                 titleKey: bill.billType.titleKey,
                 systemImage: bill.billType.systemImage

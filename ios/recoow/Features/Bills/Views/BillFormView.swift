@@ -4,14 +4,7 @@ struct BillFormView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
-    @State private var originalAmountText: String
-    @State private var discountAmountText: String
-    @State private var discountRateText: String
-    @State private var finalAmountText: String
-    @State private var quantityText: String
-    @State private var pricingMode: BillPricingMode
-    @State private var pricingChanged = false
-    @State private var billType: BillType
+    @State private var pricing: BillPricingDraft
     @State private var category: BillCategory
     @State private var incomeCategory: BillIncomeCategory
     @State private var paymentMethod: BillPaymentMethod
@@ -27,30 +20,20 @@ struct BillFormView: View {
     @State private var hasGroupBuyValidUntil: Bool
     @State private var imageData: Data?
     @State private var imageAssetID: String?
-    @State private var isUpdatingAmountFields = false
-    @State private var amountCompanionField: String?
     @State private var showsStoredValueAccountForm = false
     @State private var photoInputCoordinator = EditablePhotoInputCoordinator()
     @FocusState private var focusedField: String?
 
     let bill: BillRecord?
     let viewModel: BillsViewModel
-    private let initialPricing: BillRecord?
 
     init(bill: BillRecord?, viewModel: BillsViewModel, prefillBill: BillRecord? = nil) {
         self.bill = bill
         self.viewModel = viewModel
 
         let initialBill = bill ?? prefillBill
-        initialPricing = initialBill
         _title = State(initialValue: initialBill?.title ?? "")
-        _originalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: $0.originalUnitPriceCents ?? $0.originalAmountCents / max(1, $0.quantity)) } ?? "")
-        _discountAmountText = State(initialValue: Self.discountAmountInput(for: initialBill))
-        _discountRateText = State(initialValue: Self.discountRateInput(for: initialBill))
-        _finalAmountText = State(initialValue: initialBill.map { AppFormatters.amountInput(cents: Self.initialFinal($0)) } ?? "")
-        _quantityText = State(initialValue: String(initialBill?.quantity ?? 1))
-        _pricingMode = State(initialValue: initialBill.flatMap { BillPricingMode(rawValue: $0.pricingMode) } ?? .totalDiscount)
-        _billType = State(initialValue: initialBill?.billType ?? .expense)
+        _pricing = State(initialValue: BillPricingDraft(bill: initialBill))
         _category = State(initialValue: initialBill?.billCategory ?? .dining)
         _incomeCategory = State(initialValue: initialBill?.billIncomeCategory ?? .salary)
         _paymentMethod = State(initialValue: initialBill?.billPaymentMethod ?? .wechat)
@@ -66,13 +49,14 @@ struct BillFormView: View {
         _hasGroupBuyValidUntil = State(initialValue: initialBill?.groupBuyValidUntilDate != nil)
         _imageData = State(initialValue: initialBill?.imageData)
         _imageAssetID = State(initialValue: initialBill?.imageAssetID)
-        _amountCompanionField = State(initialValue: initialBill == nil ? "discountAmount" : "finalAmount")
     }
+
+    private var billType: BillType { pricing.billType }
 
     var body: some View {
         Form {
             Section("基础信息") {
-                Picker("类型", selection: $billType) {
+                Picker("类型", selection: Binding(get: { pricing.billType }, set: changeBillType)) {
                     ForEach(BillType.allCases) { type in
                         Label(type.titleKey, systemImage: type.systemImage)
                             .tag(type)
@@ -94,78 +78,85 @@ struct BillFormView: View {
             }
 
             Section("金额") {
-                if billType == .expense {
-                    Picker("优惠方式", selection: Binding(get: { pricingMode }, set: changePricingMode)) {
-                        Text("整单优惠").tag(BillPricingMode.totalDiscount)
-                        Text("优惠后单价").tag(BillPricingMode.unitPrice)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("bill_pricing_mode")
-                }
-
                 LabeledContent("数量") {
-                    TextField("数量", text: $quantityText)
+                    TextField("数量", text: pricingBinding(\.quantityText, edit: { $0.editingQuantity($1) }))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .focused($focusedField, equals: "quantity")
                         .accessibilityIdentifier("bill_quantity")
                 }
-                if quantity == nil {
+                if pricing.error == .quantityNotDivisible {
+                    FormFeedbackView(message: AppLocalization.string("无法按当前单价整除，请调整单价或手动填写数量"),
+                                     systemImage: "exclamationmark.circle", color: AppPalette.red)
+                } else if pricing.quantity == nil && !pricing.quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     FormFeedbackView(message: AppLocalization.string("请输入大于 0 的整数数量"), systemImage: "exclamationmark.circle", color: AppPalette.red)
+                } else if pricing.quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    BillPricingHint(message: AppLocalization.string("输入数量，或填单价由总价反算"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if billType == .expense {
-                    LabeledContent(isMultiple ? "原单价" : "原价") {
-                        TextField("请输入原价", text: $originalAmountText)
+                    if pricing.showUnitFields {
+                        LabeledContent("原单价") {
+                            TextField(originalUnitPlaceholder, text: pricingBinding(\.originalUnitText, edit: { $0.editingOriginalUnit($1) }))
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .focused($focusedField, equals: "originalUnit")
+                                .accessibilityIdentifier("bill_original_unit")
+                        }
+                    }
+                    LabeledContent(originalTotalLabel) {
+                        TextField(originalTotalPlaceholder, text: pricingBinding(\.originalTotalText, edit: { $0.editingOriginalTotal($1) }))
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: "originalAmount")
                     }
                     discountInputRow
-                    if amountCompanionField == "discountRate", !discountRateText.isEmpty, discountRateFraction == nil {
+                    if pricing.isRateInvalid {
                         FormFeedbackView(message: AppLocalization.string("请输入 0～10 之间的折扣。"),
                                          systemImage: "exclamationmark.circle", color: AppPalette.red)
                     }
-                }
-
-                if billType != .expense || pricingMode == .unitPrice {
+                    if pricing.showUnitFields {
+                        LabeledContent("折后单价") {
+                            TextField(unitPricePlaceholder, text: pricingBinding(\.unitPriceText, edit: { $0.editingUnitPrice($1) }))
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .focused($focusedField, equals: "unitPrice")
+                                .accessibilityIdentifier("bill_unit_price")
+                        }
+                    }
+                    LabeledContent(pricing.showUnitFields ? "实付合计" : "实付") {
+                        TextField(pricing.showUnitFields ? "请输入实付合计" : "请输入实付金额", text: pricingBinding(\.finalTotalText, edit: { $0.editingFinalTotal($1) }))
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: "finalTotal")
+                            .accessibilityIdentifier("bill_final_total")
+                    }
+                } else {
+                    if pricing.showUnitFields {
+                        LabeledContent("单价") {
+                            TextField(unitPricePlaceholder, text: pricingBinding(\.unitPriceText, edit: { $0.editingUnitPrice($1) }))
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .focused($focusedField, equals: "unitPrice")
+                                .accessibilityIdentifier("bill_unit_price")
+                        }
+                    }
                     LabeledContent(amountInputTitle) {
-                        TextField(amountInputPlaceholder, text: $finalAmountText)
+                        TextField(amountInputPlaceholder, text: pricingBinding(\.finalTotalText, edit: { $0.editingFinalTotal($1) }))
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: "finalAmount")
                     }
                 }
-                if isMultiple, billType == .expense, let original = originalTotalCents {
-                    LabeledContent("原价合计", value: AppFormatters.money(cents: original))
-                }
-                if billType == .expense {
-                    LabeledContent(isMultiple ? "实付合计" : "实付") {
-                        TextField("实付合计", text: Binding(
-                            get: { pricingMode == .totalDiscount ? finalAmountText : normalizedAmountValues.map { AppFormatters.amountInput(cents: $0.final) } ?? "" },
-                            set: { text in
-                                pricingChanged = true
-                                pricingMode = .totalDiscount
-                                finalAmountText = text
-                                amountCompanionField = "finalAmount"
-                                syncAmountsFromFinalAmount()
-                            }
-                        ))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .focused($focusedField, equals: "finalTotal")
-                        .accessibilityIdentifier("bill_final_total")
-                    }
-                    if pricingMode == .unitPrice {
-                        BillPricingHint(message: AppLocalization.string("修改实付将切换为整单优惠；无法整除到分时，请填写优惠后单价。"))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                } else if isMultiple, billType != .expense, let total = normalizedAmountValues?.final {
-                    LabeledContent(billType == .income ? "金额合计" : "扣减合计", value: AppFormatters.money(cents: total))
-                }
-                if normalizedAmountValues == nil, quantity != nil, !finalAmountText.isEmpty {
-                    Text("请检查金额，实付合计不能超过原价合计，数量与单价乘积不能超出范围。")
-                        .font(.footnote)
-                        .foregroundStyle(AppPalette.red)
+                if pricing.error == .amountOutOfRange {
+                    FormFeedbackView(message: AppLocalization.string("请检查金额，实付合计和优惠不能超过原价合计。"),
+                                     systemImage: "exclamationmark.circle", color: AppPalette.red)
+                } else if pricing.error == .amountOverflow {
+                    FormFeedbackView(message: AppLocalization.string("金额与数量乘积超出支持范围。"),
+                                     systemImage: "exclamationmark.circle", color: AppPalette.red)
+                } else if pricing.normalizedAmounts == nil, pricing.quantity != nil, !pricing.isRateInvalid, pricing.hasAnyAmountInput {
+                    FormFeedbackView(message: AppLocalization.string("请检查金额，实付合计和优惠不能超过原价合计。"),
+                                     systemImage: "exclamationmark.circle", color: AppPalette.red)
                 }
             }
 
@@ -224,6 +215,11 @@ struct BillFormView: View {
 
                     Button("添加储值账户", systemImage: "plus") {
                         showsStoredValueAccountForm = true
+                    }
+
+                    if billType == .expense && isStoredValueRecharge {
+                        BillPricingHint(message: AppLocalization.string("充值按原价（面值）计入储值余额。"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -339,35 +335,6 @@ struct BillFormView: View {
                     .disabled(isSaveDisabled)
             }
         }
-        .onChange(of: originalAmountText) {
-            handleOriginalAmountChange()
-        }
-        .onChange(of: discountAmountText) {
-            handleDiscountAmountChange()
-        }
-        .onChange(of: discountRateText) {
-            handleDiscountRateChange()
-        }
-        .onChange(of: finalAmountText) {
-            handleFinalAmountChange()
-        }
-        .onChange(of: billType) { oldType, _ in
-            let total = finalAmountCents.flatMap { amount in
-                oldType == .expense && pricingMode == .totalDiscount ? amount : quantity.flatMap { BillPricing.total(unit: amount, quantity: $0) }
-            }
-            let unit = total.flatMap { total in quantity.flatMap { BillPricing.exactUnit(total: total, quantity: $0) } }
-            pricingChanged = true
-            pricingMode = .totalDiscount
-            originalAmountText = unit.map { AppFormatters.amountInput(cents: $0) } ?? ""
-            finalAmountText = (billType == .expense ? total : unit).map { AppFormatters.amountInput(cents: $0) } ?? ""
-            discountAmountText = ""
-            discountRateText = ""
-            handleBillTypeChange()
-        }
-        .onChange(of: quantityText) {
-            pricingChanged = true
-            syncAmountsFromOriginalAmount()
-        }
         .onChange(of: isStoredValueRecharge) {
             if isStoredValueRecharge == false, billType == .expense {
                 selectedStoredValueAccountID = nil
@@ -450,28 +417,59 @@ struct BillFormView: View {
         requiresStoredValueAccount ? selectedStoredValueAccountID : nil
     }
 
-    private var amountInputTitle: String {
-        if billType == .expense && pricingMode == .unitPrice { return "优惠后单价" }
-        if isMultiple { return billType == .expense ? "实付合计" : "单价" }
-        return switch billType {
-        case .expense:
-            "实付"
-        case .income:
-            "金额"
-        case .storedValueUse:
-            "扣减"
+    private var originalTotalLabel: String {
+        let key: String
+        if isStoredValueRecharge {
+            key = pricing.showUnitFields ? "原价合计（面值）" : "原价（面值）"
+        } else {
+            key = pricing.showUnitFields ? "原价合计" : "原价"
         }
+        return AppLocalization.string(key)
+    }
+
+    private var originalTotalPlaceholder: String {
+        if let cents = pricing.implicitOriginalPlaceholderCents {
+            return AppLocalization.format("默认同实付 %@", AppFormatters.money(cents: cents))
+        }
+        return AppLocalization.string(pricing.showUnitFields ? "请输入原价合计" : "请输入原价")
+    }
+
+    private var originalUnitPlaceholder: String {
+        if let approx = pricing.approxOriginalUnitCents {
+            return AppLocalization.format("约 %@/件", AppFormatters.money(cents: approx))
+        }
+        return AppLocalization.string("请输入原单价")
+    }
+
+    private var unitPricePlaceholder: String {
+        if let approx = pricing.approxUnitPriceCents {
+            return AppLocalization.format("约 %@/件", AppFormatters.money(cents: approx))
+        }
+        return AppLocalization.string(billType == .expense ? "请输入折后单价" : "请输入单价")
+    }
+
+    private var amountInputTitle: String {
+        let key: String = switch billType {
+        case .income:
+            pricing.showUnitFields ? "金额合计" : "金额"
+        case .storedValueUse:
+            pricing.showUnitFields ? "扣减合计" : "扣减"
+        case .expense:
+            pricing.showUnitFields ? "实付合计" : "实付"
+        }
+        return AppLocalization.string(key)
     }
 
     private var amountInputPlaceholder: String {
-        switch billType {
-        case .expense:
-            "请输入实付金额"
+        let key: String = switch billType {
         case .income:
             "请输入金额"
         case .storedValueUse:
             "请输入扣减金额"
+        case .expense:
+            "请输入实付金额"
         }
+        return AppLocalization.string(key)
     }
 
     private var groupBuyValidUntilMilliseconds: Int64? {
@@ -497,10 +495,38 @@ struct BillFormView: View {
         }
     }
 
+    private func pricingBinding(_ keyPath: KeyPath<BillPricingDraft, String>,
+                                edit: @escaping (BillPricingDraft, String) -> BillPricingDraft) -> Binding<String> {
+        Binding(
+            get: { pricing[keyPath: keyPath] },
+            set: { newValue in
+                guard newValue != pricing[keyPath: keyPath] else { return }
+                pricing = edit(pricing, newValue)
+            }
+        )
+    }
+
+    private func changeBillType(_ newType: BillType) {
+        guard newType != pricing.billType else { return }
+        pricing = pricing.changingBillType(newType)
+        switch newType {
+        case .expense:
+            break
+        case .income:
+            isStoredValueRecharge = false
+            selectedStoredValueAccountID = nil
+        case .storedValueUse:
+            isStoredValueRecharge = false
+            if selectedStoredValueAccountID == nil {
+                selectedStoredValueAccountID = viewModel.storedValueAccounts.first?.id
+            }
+        }
+    }
+
     private var discountInputRow: some View {
-        LabeledContent(pricingMode == .unitPrice ? "每件优惠" : "整单优惠") {
+        LabeledContent("优惠") {
             HStack(spacing: 8) {
-                TextField("优惠金额", text: $discountAmountText)
+                TextField("优惠金额", text: pricingBinding(\.discountText, edit: { $0.editingDiscount($1) }))
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
                     .focused($focusedField, equals: "discountAmount")
@@ -510,7 +536,7 @@ struct BillFormView: View {
                     .frame(height: 22)
 
                 HStack(spacing: 2) {
-                    TextField("折扣", text: $discountRateText)
+                    TextField("折扣", text: pricingBinding(\.rateText, edit: { $0.editingRate($1) }))
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .focused($focusedField, equals: "discountRate")
@@ -523,125 +549,8 @@ struct BillFormView: View {
         }
     }
 
-    private var originalUnitCents: Int64? { AppFormatters.cents(from: originalAmountText) }
-
-    private var keepsOriginalPricing: Bool {
-        guard let initialPricing, quantity == initialPricing.quantity, billType == initialPricing.billType else { return false }
-        if billType != .expense { return finalAmountCents == Self.initialFinal(initialPricing) }
-        return originalUnitCents == (initialPricing.originalUnitPriceCents ?? initialPricing.originalAmountCents / max(1, initialPricing.quantity))
-    }
-
-    private var originalTotalCents: Int64? {
-        if keepsOriginalPricing, let initialPricing { return initialPricing.originalAmountCents }
-        guard let originalUnitCents, let quantity else { return nil }
-        return BillPricing.total(unit: originalUnitCents, quantity: quantity)
-    }
-
-    private var originalAmountCents: Int64? {
-        pricingMode == .totalDiscount ? originalTotalCents : originalUnitCents
-    }
-
-    private var discountAmountCents: Int64? {
-        if discountAmountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return 0
-        }
-
-        return AppFormatters.cents(from: discountAmountText)
-    }
-
-    private var finalAmountCents: Int64? {
-        AppFormatters.cents(from: finalAmountText)
-    }
-
-    private var discountRateFraction: Decimal? {
-        BillPricing.discountRateFraction(discountRateText)
-    }
-
-    private var quantity: Int64? { BillPricing.quantity(quantityText) }
-    private var isMultiple: Bool { (quantity ?? 1) > 1 }
-
-    private var normalizedAmountValues: (original: Int64, discount: Int64, final: Int64)? {
-        // 仅改文字时保留旧快照精确合计，不用反除出的单价重写金额。
-        if !pricingChanged, let initialPricing, quantity != nil {
-            return (initialPricing.originalAmountCents, initialPricing.discountAmountCents, initialPricing.finalAmountCents)
-        }
-        guard let quantity, let values = normalizedUnitValues else { return nil }
-        if billType == .expense && pricingMode == .totalDiscount { return values }
-        guard let final = BillPricing.total(unit: values.final, quantity: quantity) else { return nil }
-        if billType != .expense { return (final, 0, final) }
-        guard let original = originalTotalCents, final <= original else { return nil }
-        return (original, original - final, final)
-    }
-
-    private func changePricingMode(_ mode: BillPricingMode) {
-        guard mode != pricingMode else { return }
-        let total = normalizedAmountValues?.final
-        pricingChanged = true
-        pricingMode = mode
-        let value = total.flatMap { total in
-            mode == .totalDiscount ? total : quantity.flatMap { BillPricing.exactUnit(total: total, quantity: $0) }
-        }
-        finalAmountText = value.map { AppFormatters.amountInput(cents: $0) } ?? ""
-        amountCompanionField = "finalAmount"
-        syncAmountsFromFinalAmount()
-    }
-
-    private var normalizedUnitValues: (original: Int64, discount: Int64, final: Int64)? {
-        switch billType {
-        case .expense:
-            return normalizedExpenseAmountValues
-        case .income, .storedValueUse:
-            guard let finalAmountCents, finalAmountCents > 0 else {
-                return nil
-            }
-
-            return (finalAmountCents, 0, finalAmountCents)
-        }
-    }
-
-    private var normalizedExpenseAmountValues: (original: Int64, discount: Int64, final: Int64)? {
-        guard let originalAmountCents, originalAmountCents > 0 else {
-            return nil
-        }
-
-        switch amountCompanionField {
-        case "discountAmount": return expenseAmountValuesFromDiscountAmount(originalCents: originalAmountCents)
-        case "discountRate": return expenseAmountValuesFromDiscountRate(originalCents: originalAmountCents)
-        default: return expenseAmountValuesFromFinalAmount(originalCents: originalAmountCents)
-        }
-    }
-
-    private func expenseAmountValuesFromFinalAmount(originalCents: Int64) -> (original: Int64, discount: Int64, final: Int64)? {
-        guard let finalAmountCents,
-              (0...originalCents).contains(finalAmountCents) else {
-            return nil
-        }
-
-        return (originalCents, originalCents - finalAmountCents, finalAmountCents)
-    }
-
-    private func expenseAmountValuesFromDiscountAmount(originalCents: Int64) -> (original: Int64, discount: Int64, final: Int64)? {
-        guard let discountAmountCents,
-              (0...originalCents).contains(discountAmountCents) else {
-            return nil
-        }
-
-        return (originalCents, discountAmountCents, originalCents - discountAmountCents)
-    }
-
-    private func expenseAmountValuesFromDiscountRate(originalCents: Int64) -> (original: Int64, discount: Int64, final: Int64)? {
-        guard let discountRateFraction,
-              discountRateFraction >= 0,
-              discountRateFraction <= 1,
-              let finalCents = Self.finalCents(originalCents: originalCents, rateFraction: discountRateFraction) else {
-            return nil
-        }
-
-        return (originalCents, originalCents - finalCents, finalCents)
-    }
-
     private var isSaveDisabled: Bool {
-        if trimmedTitle.isEmpty || normalizedAmountValues == nil {
+        if trimmedTitle.isEmpty || pricing.normalizedAmounts == nil {
             return true
         }
 
@@ -661,208 +570,8 @@ struct BillFormView: View {
         dismiss()
     }
 
-    private func handleOriginalAmountChange() {
-        guard focusedField == "originalAmount" else { return }
-        pricingChanged = true
-        guard beginAmountFieldUpdateIfNeeded() else { return }
-        defer { isUpdatingAmountFields = false }
-        syncAmountsFromOriginalAmount()
-    }
-
-    private func handleDiscountAmountChange() {
-        guard focusedField == "discountAmount" else { return }
-        pricingChanged = true
-        guard beginAmountFieldUpdateIfNeeded() else { return }
-        defer { isUpdatingAmountFields = false }
-        amountCompanionField = "discountAmount"
-        syncAmountsFromDiscountAmount()
-    }
-
-    private func handleDiscountRateChange() {
-        guard focusedField == "discountRate" else { return }
-        pricingChanged = true
-        guard beginAmountFieldUpdateIfNeeded() else { return }
-        defer { isUpdatingAmountFields = false }
-        amountCompanionField = "discountRate"
-        syncAmountsFromDiscountRate()
-    }
-
-    private func handleFinalAmountChange() {
-        guard focusedField == "finalAmount" else { return }
-        pricingChanged = true
-        guard beginAmountFieldUpdateIfNeeded() else { return }
-        defer { isUpdatingAmountFields = false }
-        amountCompanionField = "finalAmount"
-        syncAmountsFromFinalAmount()
-    }
-
-    private func handleBillTypeChange() {
-        switch billType {
-        case .expense:
-            if originalAmountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                originalAmountText = finalAmountText
-            }
-            guard beginAmountFieldUpdateIfNeeded() else { return }
-            defer { isUpdatingAmountFields = false }
-            amountCompanionField = "finalAmount"
-            syncAmountsFromFinalAmount()
-        case .income:
-            if finalAmountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finalAmountText = originalAmountText
-            }
-            discountAmountText = ""
-            discountRateText = ""
-            isStoredValueRecharge = false
-            selectedStoredValueAccountID = nil
-        case .storedValueUse:
-            if finalAmountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finalAmountText = originalAmountText
-            }
-            discountAmountText = ""
-            discountRateText = ""
-            isStoredValueRecharge = false
-            if selectedStoredValueAccountID == nil {
-                selectedStoredValueAccountID = viewModel.storedValueAccounts.first?.id
-            }
-        }
-    }
-
-    private func beginAmountFieldUpdateIfNeeded() -> Bool {
-        if isUpdatingAmountFields {
-            return false
-        }
-
-        isUpdatingAmountFields = true
-        return true
-    }
-
-    private func syncAmountsFromOriginalAmount() {
-        guard billType == .expense else { return }
-        if pricingMode == .totalDiscount {
-            amountCompanionField = "discountAmount"
-            syncAmountsFromDiscountAmount()
-        } else {
-            amountCompanionField = "finalAmount"
-            syncAmountsFromFinalAmount()
-        }
-    }
-
-    private func syncAmountsFromFinalAmount() {
-        guard billType == .expense,
-              let originalAmountCents,
-              originalAmountCents > 0,
-              let finalAmountCents
-        else {
-            updateDiscountFields(discountCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        guard finalAmountCents <= originalAmountCents else {
-            updateDiscountFields(discountCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        updateDiscountFields(
-            discountCents: originalAmountCents - finalAmountCents,
-            originalCents: originalAmountCents
-        )
-    }
-
-    private func syncAmountsFromDiscountAmount() {
-        guard billType == .expense,
-              let originalAmountCents,
-              originalAmountCents > 0,
-              let discountAmountCents
-        else {
-            updateFinalAndRateFields(finalCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        guard discountAmountCents <= originalAmountCents else {
-            updateFinalAndRateFields(finalCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        updateFinalAndRateFields(
-            finalCents: originalAmountCents - discountAmountCents,
-            originalCents: originalAmountCents
-        )
-    }
-
-    private func syncAmountsFromDiscountRate() {
-        guard billType == .expense,
-              let originalAmountCents,
-              originalAmountCents > 0,
-              let rateFraction = discountRateFraction
-        else {
-            updateFinalAndDiscountFields(finalCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        let normalizedRateFraction = min(max(rateFraction, Decimal(0)), Decimal(1))
-        guard let finalCents = Self.finalCents(originalCents: originalAmountCents, rateFraction: normalizedRateFraction) else {
-            updateFinalAndDiscountFields(finalCents: nil, originalCents: originalAmountCents)
-            return
-        }
-
-        updateFinalAndDiscountFields(finalCents: finalCents, originalCents: originalAmountCents)
-    }
-
-    private func updateDiscountFields(discountCents: Int64?, originalCents: Int64?) {
-        if let discountCents, focusedField != "discountAmount" {
-            discountAmountText = AppFormatters.amountInput(cents: discountCents)
-        } else if focusedField != "discountAmount" {
-            discountAmountText = ""
-        }
-
-        updateDiscountRateText(
-            finalCents: originalCents.flatMap { original in
-                discountCents.map { max(0, original - $0) }
-            },
-            originalCents: originalCents
-        )
-    }
-
-    private func updateFinalAndRateFields(finalCents: Int64?, originalCents: Int64?) {
-        if let finalCents, focusedField != "finalAmount" {
-            finalAmountText = AppFormatters.amountInput(cents: finalCents)
-        } else if focusedField != "finalAmount" {
-            finalAmountText = ""
-        }
-
-        updateDiscountRateText(finalCents: finalCents, originalCents: originalCents)
-    }
-
-    private func updateFinalAndDiscountFields(finalCents: Int64?, originalCents: Int64?) {
-        if let finalCents, focusedField != "finalAmount" {
-            finalAmountText = AppFormatters.amountInput(cents: finalCents)
-        } else if focusedField != "finalAmount" {
-            finalAmountText = ""
-        }
-
-        if let originalCents, let finalCents, focusedField != "discountAmount" {
-            discountAmountText = AppFormatters.amountInput(cents: max(0, originalCents - finalCents))
-        } else if focusedField != "discountAmount" {
-            discountAmountText = ""
-        }
-    }
-
-    private func updateDiscountRateText(finalCents: Int64?, originalCents: Int64?) {
-        guard focusedField != "discountRate" else { return }
-
-        guard let originalCents,
-              originalCents > 0,
-              let finalCents
-        else {
-            discountRateText = ""
-            return
-        }
-
-        discountRateText = Self.discountRateInput(originalCents: originalCents, finalCents: finalCents)
-    }
-
     private func save() {
-        guard let amountValues = normalizedAmountValues else {
+        guard let amountValues = pricing.normalizedAmounts else {
             return
         }
 
@@ -886,10 +595,10 @@ struct BillFormView: View {
         )
 
         record.title = trimmedTitle
-        record.quantity = quantity ?? 1
-        record.pricingMode = pricingMode.rawValue
-        record.originalUnitPriceCents = keepsOriginalPricing ? initialPricing?.originalUnitPriceCents : (billType == .expense ? originalUnitCents : finalAmountCents)
-        record.unitPriceCents = !pricingChanged && initialPricing != nil ? initialPricing?.unitPriceCents : (billType != .expense || pricingMode == .unitPrice ? finalAmountCents : nil)
+        record.quantity = pricing.quantity ?? 1
+        record.pricingMode = pricing.savedPricingMode.rawValue
+        record.originalUnitPriceCents = pricing.savedOriginalUnitPriceCents
+        record.unitPriceCents = pricing.savedUnitPriceCents
         record.originalAmountCents = amountValues.original
         record.discountAmountCents = amountValues.discount
         record.finalAmountCents = amountValues.final
@@ -923,49 +632,6 @@ struct BillFormView: View {
 
     private var imageReference: ImageReference {
         ImageReference(data: imageData, assetID: imageAssetID)
-    }
-
-    private static func initialFinal(_ bill: BillRecord) -> Int64 {
-        if bill.billType == .expense && bill.pricingMode != BillPricingMode.unitPrice.rawValue { return bill.finalAmountCents }
-        return bill.unitPriceCents ?? bill.finalAmountCents / max(1, bill.quantity)
-    }
-
-    private static func initialOriginal(_ bill: BillRecord) -> Int64 {
-        if bill.pricingMode != BillPricingMode.unitPrice.rawValue { return bill.originalAmountCents }
-        return bill.originalUnitPriceCents ?? bill.originalAmountCents / max(1, bill.quantity)
-    }
-
-    private static func discountRateInput(for bill: BillRecord?) -> String {
-        guard let bill, bill.billType == .expense else { return "" }
-        return discountRateInput(originalCents: initialOriginal(bill), finalCents: initialFinal(bill))
-    }
-
-    private static func discountAmountInput(for bill: BillRecord?) -> String {
-        guard let bill else { return "" }
-        return AppFormatters.amountInput(cents: initialOriginal(bill) - initialFinal(bill))
-    }
-
-    private static func discountRateInput(originalCents: Int64, finalCents: Int64) -> String {
-        guard originalCents > 0 else { return "" }
-
-        let rate = truncatedDecimal(Decimal(finalCents) / Decimal(originalCents) * Decimal(10), scale: 2)
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
-        return formatter.string(from: NSDecimalNumber(decimal: rate)) ?? "\(rate)"
-    }
-
-    private static func finalCents(originalCents: Int64, rateFraction: Decimal) -> Int64? {
-        let cents = truncatedDecimal(Decimal(originalCents) * rateFraction, scale: 0)
-        return NSDecimalNumber(decimal: cents).int64Value
-    }
-
-    private static func truncatedDecimal(_ value: Decimal, scale: Int) -> Decimal {
-        var source = value
-        var result = Decimal()
-        NSDecimalRound(&result, &source, scale, .down)
-        return result
     }
 }
 
