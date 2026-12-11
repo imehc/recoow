@@ -280,7 +280,8 @@ fun RecordFormAction(
 
 /** 表单里的说明小字：一句提醒，不占一整块卡片。 */
 @Composable
-fun RecordFormHint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+fun RecordFormHint(text: String, error: Boolean = false) {
+    Text(text, style = MaterialTheme.typography.bodySmall,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = RecoowLayout.rowHorizontal, vertical = 8.dp))
 }

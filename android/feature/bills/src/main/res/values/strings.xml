@@ -136,13 +136,20 @@
   <string name="quantity">Quantity</string>
   <string name="quantity_invalid">Enter a whole number greater than 0</string>
   <string name="original_unit">Original unit price</string>
+  <string name="original_plain">Original</string>
+  <string name="original_face">Original (face value)</string>
+  <string name="original_total_face">Original total (face value)</string>
   <string name="discounted_unit">Discounted unit price</string>
   <string name="unit_price">Unit price</string>
-  <string name="unit_discount">Discount per unit</string>
+  <string name="discount_short">Discount</string>
   <string name="original_total">Original total</string>
   <string name="final_total">Paid total</string>
-  <string name="pricing_mode">Discount method</string>
-  <string name="total_discount">Whole-bill discount</string>
+  <string name="deduction_total">Total deduction</string>
   <string name="amount_total">Total amount</string>
-  <string name="total_adjustment_hint">Editing the paid total switches to a whole-bill discount. Enter a unit price if the total cannot be divided exactly into cents.</string>
+  <string name="amount_required">Enter original or paid amount</string>
+  <string name="amount_overflow">Amount times quantity exceeds the supported range</string>
+  <string name="same_as_paid_placeholder">Same as paid %1$s</string>
+  <string name="approx_unit_price">~%1$s/unit</string>
+  <string name="quantity_reverse_hint">Enter quantity, or enter unit price to calculate from total</string>
+  <string name="quantity_not_divisible">Cannot divide evenly by this unit price. Adjust unit price or enter quantity.</string>
 </resources>
