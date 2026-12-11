@@ -15,6 +15,7 @@ SWIFT_TYPES = {"String": "text", "Int": "int", "Int64": "int", "Double": "real",
 ENUM_MODELS = {
     ("bills", "transaction_type"): "Features/Bills/Models/BillType.swift",
     ("bills", "payment_method"): "Features/Bills/Models/BillPaymentMethod.swift",
+    ("bills", "pricing_mode"): "Features/Bills/Models/BillPricingMode.swift",
     ("bills", "settlement_status"): "Features/Bills/Models/BillSettlementStatus.swift",
     ("reminders", "schedule_kind"): "Features/Reminders/Models/ReminderScheduleKind.swift",
     ("stored_value_accounts", "kind"): "Features/Bills/Models/StoredValueAccountKind.swift",

@@ -6147,7 +6147,7 @@ components:
               zh: 原单价
               en: Original unit price
             group: 金额
-          description: 原单价（分）；旧账单可缺省，原价合计仍以 original_amount_cents 为准
+          description: 原单价（分）；不可整除或旧账单缺省为空，非支出精确单价也写入此字段
         pricing_mode:
           type: string
           enum:
@@ -6155,13 +6155,13 @@ components:
             - unitPrice
           default: totalDiscount
           x-recoow:
-            format: text
+            format: enum
             editable: true
             labels:
               zh: 优惠方式
               en: Discount method
             group: 金额
-          description: 默认整单优惠；unitPrice 按优惠后单价乘数量计算，直接修改实付切换为 totalDiscount
+          description: 内部计价来源标记；默认 totalDiscount，多件支出按折后单价输入时写入 unitPrice
         unit_price_cents:
           type: integer
           format: int64
@@ -6171,10 +6171,10 @@ components:
             format: amount_cents
             editable: true
             labels:
-              zh: 优惠后单价
+              zh: 折后单价
               en: Discounted unit price
             group: 金额
-          description: 优惠后单价（分），仅 unitPrice 方式使用；整单优惠时为空，不反除实付生成有舍入误差的单价
+          description: 折后单价（分），仅支出且 unitPrice 时非空；整单优惠、不可整除及非支出账单为空
         original_amount_cents:
           type: integer
           format: int64
