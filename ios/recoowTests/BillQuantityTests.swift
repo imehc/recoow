@@ -245,6 +245,40 @@ final class BillQuantityTests: XCTestCase {
         XCTAssertNil(zeroToIncome.normalizedAmounts)
     }
 
+    func testCopyRecalculatesEitherPriceWithFixedDiscount() {
+        var bill = BillRecord.makeNew(title: "复制支出", originalAmountCents: 10000, discountAmountCents: 2000,
+            finalAmountCents: 8000, billType: .expense, categoryRawValue: "dining", paymentMethod: .cash,
+            note: nil, startLocation: nil, endLocation: nil, transportLines: nil, occurredAt: 1, imageData: nil, deviceID: "test")
+        let copy = BillPricingDraft(bill: bill, isDuplicate: true)
+        XCTAssertTrue(copy.keepsSourcePricing)
+        XCTAssertEqual(copy.editingFinalTotal("90").originalTotalText, "110.00")
+        XCTAssertEqual(copy.editingFinalTotal("0").normalizedAmounts?.original, 2000)
+
+        let changedOriginal = copy.editingOriginalTotal("").editingOriginalTotal("120")
+        XCTAssertEqual(changedOriginal.finalTotalText, "100.00")
+        let changedPaid = changedOriginal.editingFinalTotal("").editingFinalTotal("130")
+        XCTAssertEqual(changedPaid.originalTotalText, "150.00")
+        XCTAssertEqual(changedPaid.normalizedAmounts?.discount, 2000)
+        XCTAssertEqual(changedPaid.editingDiscount("10").editingOriginalTotal("180").normalizedAmounts?.final, 17000)
+        XCTAssertNil(copy.editingOriginalTotal("19").normalizedAmounts)
+
+        bill.quantity = 2
+        bill.pricingMode = BillPricingMode.unitPrice.rawValue
+        bill.originalUnitPriceCents = 5000
+        bill.unitPriceCents = 4000
+        let unitCopy = BillPricingDraft(bill: bill, isDuplicate: true)
+        XCTAssertEqual(unitCopy.editingOriginalUnit("60").unitPriceText, "50.00")
+        XCTAssertEqual(unitCopy.editingUnitPrice("45").originalUnitText, "55.00")
+        XCTAssertEqual(unitCopy.editingUnitPrice("45").normalizedAmounts?.discount, 2000)
+
+        bill.discountAmountCents = 0
+        bill.finalAmountCents = 10000
+        bill.unitPriceCents = 5000
+        let noDiscount = BillPricingDraft(bill: bill, isDuplicate: true)
+        XCTAssertEqual(noDiscount.editingFinalTotal("110").originalTotalText, "110.00")
+        XCTAssertEqual(noDiscount.editingOriginalTotal("90").normalizedAmounts?.final, 9000)
+    }
+
     func testMigrationAndCopyPreserveTotalsAndDefaultQuantity() throws {
         let queue = try DatabaseQueue()
         try AppMigrator.makeMigrator().migrate(queue, upTo: "v37_client_source")

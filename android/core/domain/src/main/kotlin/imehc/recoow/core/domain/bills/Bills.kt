@@ -64,7 +64,8 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
     val originalSideBasis: PricingSideBasis = PricingSideBasis.TOTAL,
     val paidSideBasis: PricingSideBasis = PricingSideBasis.TOTAL,
     val quantityDerived: Boolean = false,
-    val pricingError: BillPricingError? = null) : Serializable {
+    val pricingError: BillPricingError? = null,
+    private val isDuplicate: Boolean = false) : Serializable {
     val count get() = BillPricing.quantity(quantity)
     val showUnitFields get() = (count ?: 0L) > 1L || quantity.isBlank() || quantityDerived
     val rateInvalid get() = type == BillType.EXPENSE && amounts.rate.isNotBlank() && BillMoney.rate(amounts.rate) == null
@@ -274,6 +275,13 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
     private fun shouldReverseQuantity(field: AmountField): Boolean =
         quantity.isBlank() || (quantityDerived && amounts.last == field)
 
+    private fun keepDiscountForPriceEdit(original: Boolean): BillDraft {
+        if (!isDuplicate) return this
+        // 复制草稿改价时，优惠金额固定，另一侧价格由当前输入推算。
+        return if (original) copy(discountEntered = true, finalEntered = false)
+        else copy(discountEntered = true, originalEntered = false)
+    }
+
     private fun clearDerivedWhenOriginalCleared(draft: BillDraft): BillDraft = draft.copy(
         amounts = draft.amounts.copy(
             original = "",
@@ -364,7 +372,7 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
                     originalSideBasis = PricingSideBasis.TOTAL,
                     quantityDerived = settledQtyDerived,
                     pricingError = null,
-                )
+                ).keepDiscountForPriceEdit(original = true)
                 if (text.isBlank()) {
                     clearDerivedWhenOriginalCleared(next)
                 } else {
@@ -403,6 +411,7 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
                 } else {
                     val qty = count
                     val basisNext = next.copy(originalSideBasis = PricingSideBasis.UNIT, quantityDerived = false)
+                        .keepDiscountForPriceEdit(original = true)
                     if (text.isBlank()) {
                         clearDerivedWhenOriginalCleared(basisNext)
                     } else {
@@ -436,7 +445,7 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
                     paidSideBasis = PricingSideBasis.TOTAL,
                     quantityDerived = settledQtyDerived,
                     pricingError = null,
-                )
+                ).keepDiscountForPriceEdit(original = false)
                 if (text.isBlank()) {
                     clearDerivedWhenFinalCleared(next)
                 } else {
@@ -471,6 +480,7 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
                 } else {
                     val qty = count
                     val basisNext = next.copy(paidSideBasis = PricingSideBasis.UNIT, quantityDerived = false)
+                        .keepDiscountForPriceEdit(original = false)
                     if (text.isBlank()) {
                         clearDerivedWhenFinalCleared(basisNext)
                     } else {
@@ -921,6 +931,7 @@ data class BillDraft(val id: String = UUID.randomUUID().toString(), val revision
                 imageAssetId = record.imageAssetId,
                 imageSourceId = record.id,
                 hasImage = record.hasImage,
+                isDuplicate = duplicate,
             )
         }
     }

@@ -207,6 +207,36 @@ class BillPricingTest {
         assertNull(fromIndivisibleExpense.savedUnitPrice)
     }
 
+    @Test fun copyRecalculatesEitherPriceWithFixedDiscount() {
+        val record = BillRecord("source", "v", "复制支出", BillAmounts(10000, 2000, 8000),
+            BillType.EXPENSE, "dining", PaymentMethod.CASH, 1)
+        val duplicate = BillDraft.from(record, duplicate = true)
+        assertEquals(record.amounts, duplicate.values())
+        assertEquals("110.00", duplicate.editFinalTotal("90").amounts.original)
+        assertEquals(BillAmounts(2000, 2000, 0), duplicate.editFinalTotal("0").values())
+
+        val changedOriginal = duplicate.editAmount(AmountField.ORIGINAL, "").editAmount(AmountField.ORIGINAL, "120")
+        assertEquals("100.00", changedOriginal.amounts.final)
+        val changedPaid = changedOriginal.editFinalTotal("").editFinalTotal("130")
+        assertEquals("150.00", changedPaid.amounts.original)
+        assertEquals(BillAmounts(15000, 2000, 13000), changedPaid.values())
+        assertEquals(BillAmounts(18000, 1000, 17000), changedPaid.editAmount(AmountField.DISCOUNT, "10")
+            .editAmount(AmountField.ORIGINAL, "180").values())
+        assertNull(duplicate.editAmount(AmountField.ORIGINAL, "19").values())
+
+        val unitRecord = record.copy(quantity = 2, pricingMode = BillPricingMode.UNIT_PRICE,
+            originalUnitPrice = 5000, unitPrice = 4000)
+        val unitCopy = BillDraft.from(unitRecord, duplicate = true)
+        assertEquals("50.00", unitCopy.editAmount(AmountField.ORIGINAL_UNIT, "60").amounts.unitPrice)
+        val changedUnit = unitCopy.editAmount(AmountField.UNIT_PRICE, "45")
+        assertEquals("55.00", changedUnit.amounts.originalUnit)
+        assertEquals(BillAmounts(11000, 2000, 9000), changedUnit.values())
+
+        val noDiscount = BillDraft.from(record.copy(amounts = BillAmounts(10000, 0, 10000)), duplicate = true)
+        assertEquals("110.00", noDiscount.editFinalTotal("110").amounts.original)
+        assertEquals(BillAmounts(9000, 0, 9000), noDiscount.editAmount(AmountField.ORIGINAL, "90").values())
+    }
+
     @Test fun rejectsInvalidInputsAndOverflow() {
         for (text in listOf("", "0", "-1", "1.5", "1e2", "9223372036854775808")) assertNull(BillPricing.quantity(text))
         assertNull(BillPricing.total(Long.MAX_VALUE, 2))
