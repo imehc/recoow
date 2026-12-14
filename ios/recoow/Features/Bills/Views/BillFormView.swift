@@ -33,7 +33,7 @@ struct BillFormView: View {
 
         let initialBill = bill ?? prefillBill
         _title = State(initialValue: initialBill?.title ?? "")
-        _pricing = State(initialValue: BillPricingDraft(bill: initialBill))
+        _pricing = State(initialValue: BillPricingDraft(bill: initialBill, isDuplicate: bill == nil && prefillBill != nil))
         _category = State(initialValue: initialBill?.billCategory ?? .dining)
         _incomeCategory = State(initialValue: initialBill?.billIncomeCategory ?? .salary)
         _paymentMethod = State(initialValue: initialBill?.billPaymentMethod ?? .wechat)

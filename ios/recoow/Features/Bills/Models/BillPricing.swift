@@ -185,6 +185,7 @@ nonisolated struct BillPricingDraft: Equatable {
     var reverseQuantityField: ReverseUnitField? = nil
     var error: BillPricingError? = nil
     let source: Source?
+    private let isDuplicate: Bool
 
     init(
         billType: BillType = .expense,
@@ -202,7 +203,8 @@ nonisolated struct BillPricingDraft: Equatable {
         paidSideBasis: PricingSideBasis = .total,
         quantityDerived: Bool = false,
         error: BillPricingError? = nil,
-        source: Source? = nil
+        source: Source? = nil,
+        isDuplicate: Bool = false
     ) {
         self.billType = billType
         self.quantityText = quantityText
@@ -220,9 +222,10 @@ nonisolated struct BillPricingDraft: Equatable {
         self.quantityDerived = quantityDerived
         self.error = error
         self.source = source
+        self.isDuplicate = isDuplicate
     }
 
-    init(bill: BillRecord?) {
+    init(bill: BillRecord?, isDuplicate: Bool = false) {
         guard let bill else {
             self.init()
             return
@@ -260,7 +263,8 @@ nonisolated struct BillPricingDraft: Equatable {
                     originalAmountCents: bill.originalAmountCents,
                     discountAmountCents: bill.discountAmountCents,
                     finalAmountCents: bill.finalAmountCents
-                )
+                ),
+                isDuplicate: isDuplicate
             )
             return
         }
@@ -310,7 +314,8 @@ nonisolated struct BillPricingDraft: Equatable {
                 originalAmountCents: bill.originalAmountCents,
                 discountAmountCents: bill.discountAmountCents,
                 finalAmountCents: bill.finalAmountCents
-            )
+            ),
+            isDuplicate: isDuplicate
         )
     }
 
@@ -541,6 +546,14 @@ nonisolated struct BillPricingDraft: Equatable {
         }
     }
 
+    private mutating func keepDiscountForPriceEdit(original: Bool) {
+        guard isDuplicate, billType == .expense else { return }
+        // 复制草稿改价时，优惠金额固定，另一侧价格由当前输入推算。
+        discountEntered = true
+        if original { finalEntered = false }
+        else { originalEntered = false }
+    }
+
     private mutating func clearDerivedWhenOriginalCleared() {
         originalTotalText = ""
         originalUnitText = ""
@@ -578,6 +591,7 @@ nonisolated struct BillPricingDraft: Equatable {
         next.settleQuantityDerived()
         next.error = nil
         guard billType == .expense else { return next }
+        next.keepDiscountForPriceEdit(original: true)
         if trimmedEmpty(text) {
             next.clearDerivedWhenOriginalCleared()
             return next
@@ -622,6 +636,7 @@ nonisolated struct BillPricingDraft: Equatable {
         next.originalSideBasis = .unit
         next.quantityDerived = false
         next.reverseQuantityField = nil
+        next.keepDiscountForPriceEdit(original: true)
         if trimmedEmpty(text) {
             next.clearDerivedWhenOriginalCleared()
             return next
@@ -664,6 +679,7 @@ nonisolated struct BillPricingDraft: Equatable {
             next.unitPriceText = next.exactUnitText(total: BillPricing.parseCents(text), qty: next.quantity)
             return next
         }
+        next.keepDiscountForPriceEdit(original: false)
         if trimmedEmpty(text) {
             next.clearDerivedWhenFinalCleared()
             return next
@@ -709,6 +725,7 @@ nonisolated struct BillPricingDraft: Equatable {
         next.paidSideBasis = .unit
         next.quantityDerived = false
         next.reverseQuantityField = nil
+        next.keepDiscountForPriceEdit(original: false)
         if trimmedEmpty(text) {
             if billType == .expense { next.clearDerivedWhenFinalCleared() }
             else { next.finalTotalText = ""; next.finalEntered = false }
@@ -1028,7 +1045,8 @@ nonisolated struct BillPricingDraft: Equatable {
             paidSideBasis: .total,
             quantityDerived: false,
             error: nil,
-            source: nil
+            source: nil,
+            isDuplicate: isDuplicate
         )
     }
 }
