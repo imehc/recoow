@@ -22,7 +22,7 @@ import imehc.recoow.core.domain.sync.*
 /** 由应用层装配到首页，避免首页依赖设置模块。 */
 @Composable
 fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount: () -> Unit,
-    onResolve: (RecordConflict, Boolean) -> Unit) {
+    onResolve: (RecordConflict, Boolean) -> Unit, onRefresh: () -> Unit = {}) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var conflicts by rememberSaveable { mutableStateOf(false) }
     val needsLogin = state.connection == null && state.reconnectEndpoint != null
@@ -38,7 +38,7 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
         state.conflicts.isNotEmpty() -> R.drawable.ic_sync_attention
         !state.enabled -> R.drawable.ic_sync_off
         state.problem != null -> R.drawable.ic_sync_retry
-        state.pending > 0 || state.pendingMedia > 0 || state.waitingRows > 0 || state.notificationJobs > 0 || state.lastSuccessAt == null -> R.drawable.ic_sync_pending
+        state.pending > 0 || state.pendingMedia > 0 || state.waitingRows > 0 || state.notificationJobs > 0 || (state.serverPending ?: 0) > 0 || state.lastSuccessAt == null -> R.drawable.ic_sync_pending
         else -> R.drawable.ic_sync_done
     }
     IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)
@@ -47,6 +47,7 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
         else Icon(painterResource(icon), null, Modifier.size(24.dp), tint = color)
     }
     if (expanded) RecoowBottomSheet(onDismissRequest = { expanded = false; conflicts = false }, skipPartiallyExpanded = true) {
+        LaunchedEffect(Unit) { onRefresh() }
         if (needsLogin) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = RecoowLayout.pagePadding).padding(bottom = RecoowLayout.sectionGap),
@@ -73,18 +74,34 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
             }
             Text(stringResource(if (state.enabled) R.string.home_sync_local_hint else R.string.sync_disabled_hint),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val localUnsynced = state.pending > 0 || state.pendingMedia > 0 || state.waitingRows > 0 || state.notificationJobs > 0
+            val serverUnsynced = (state.serverPending ?: 0) > 0
+            val confirmedUpToDate = state.enabled && state.problem == null && state.conflicts.isEmpty() && !localUnsynced && !serverUnsynced &&
+                (state.serverPending == 0 || state.lastSuccessAt != null)
             RecoowGroup {
-                RecoowTextValueRow(stringResource(R.string.settings_pending_records), state.pending.toString())
-                RecoowDivider()
-                RecoowTextValueRow(stringResource(R.string.settings_pending_photos), state.pendingMedia.toString())
-                if (state.waitingRows > 0) {
+                if (localUnsynced || serverUnsynced) {
+                    RecoowTextValueRow(stringResource(R.string.home_sync_local_pending), state.pending.toString())
+                    if (state.pendingMedia > 0) {
+                        RecoowDivider()
+                        RecoowTextValueRow(stringResource(R.string.settings_pending_photos), state.pendingMedia.toString())
+                    }
+                    if (state.waitingRows > 0) {
+                        RecoowDivider()
+                        RecoowTextValueRow(stringResource(R.string.settings_waiting_relations), state.waitingRows.toString())
+                    }
+                    if (state.serverPending != null) {
+                        RecoowDivider()
+                        RecoowTextValueRow(stringResource(R.string.home_sync_server_pending), state.serverPending.toString())
+                    }
+                } else if (confirmedUpToDate) {
+                    RecoowTextValueRow(stringResource(R.string.account_sync_status), stringResource(R.string.home_sync_up_to_date))
                     RecoowDivider()
-                    RecoowTextValueRow(stringResource(R.string.settings_waiting_relations), state.waitingRows.toString())
+                    RecoowTextValueRow(stringResource(R.string.home_sync_last_change),
+                        lastChangeText(state.lastChange, state.connection?.serverDeviceId))
                 }
                 RecoowDivider()
-                RecoowTextValueRow(stringResource(R.string.settings_last_sync), state.lastSuccessAt?.let {
-                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(it))
-                } ?: stringResource(R.string.settings_not_synced))
+                RecoowTextValueRow(stringResource(R.string.settings_last_sync), state.lastSuccessAt?.let { recordDateTime(it) }
+                    ?: stringResource(R.string.settings_not_synced))
             }
             state.problem?.let { SettingsBanner(syncProblemText(it), error = true) }
             if (state.conflicts.isNotEmpty()) RecoowGroup {
@@ -97,6 +114,18 @@ fun HomeSyncStatusAction(state: SyncState, onSynchronize: () -> Unit, onAccount:
                 .testTag("home_sync_account")) { Text(stringResource(R.string.home_sync_account)) }
         }
     }
+}
+
+@Composable
+private fun lastChangeText(change: SyncLastChange?, currentDeviceId: String?): String {
+    if (change == null) return stringResource(R.string.home_sync_no_changes)
+    val device = when {
+        change.deviceId.isNotBlank() && change.deviceId == currentDeviceId -> stringResource(R.string.home_sync_this_device)
+        change.deviceName.isNotBlank() -> change.deviceName
+        else -> stringResource(R.string.home_sync_other_device)
+    }
+    return if (change.acceptedAtMs > 0) stringResource(R.string.home_sync_device_at, device, recordDateTime(change.acceptedAtMs))
+    else device
 }
 
 // 账号与设备操作也会设置 running，只有实际同步阶段才显示同步进度。

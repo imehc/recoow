@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
                     homeScreen = { settings, account, tool -> imehc.recoow.feature.home.HomeRoute(home, state.preferences,
                         recordingState.current?.copy(duration = recordingState.duration, pointCount = recordingState.pointCount), settings,
                         { tracks.showRecording(); tool(imehc.recoow.core.domain.navigation.ToolRoute.LOCATION.id) }, tool,
-                        syncAction = { imehc.recoow.feature.settings.HomeSyncStatusAction(syncState, sync::synchronize, account, sync::resolve) }) },
+                        syncAction = { imehc.recoow.feature.settings.HomeSyncStatusAction(syncState, sync::synchronize, account, sync::resolve, sync::refresh) }) },
                     statisticsScreen = { history, tool -> imehc.recoow.feature.statistics.StatisticsRoute(statistics, history, tool) },
                     historyScreen = { back, record -> imehc.recoow.feature.history.HistoryScreen(history, back, record) },
                     remindersScreen = { recordId, onBack -> imehc.recoow.feature.reminders.RemindersScreen(reminders, onBack, recordId) },
