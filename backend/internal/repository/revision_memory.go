@@ -125,6 +125,60 @@ func (storage *memoryStore) SyncState(accountID string) (domain.DatasetState, er
 	return domain.DatasetState{Generation: storage.generations[accountID], Head: account.NextVersion - 1}, nil
 }
 
+func (storage *memoryStore) SyncStatus(accountID, generation string, cursor int64) (domain.SyncStatus, error) {
+	storage.mu.Lock()
+	defer storage.mu.Unlock()
+	account, ok := storage.accounts[accountID]
+	if !ok {
+		return domain.SyncStatus{}, domain.ErrNoAccount
+	}
+	head := account.NextVersion - 1
+	if generation != "" && generation != storage.generations[accountID] {
+		return domain.SyncStatus{}, domain.ErrResetRequired
+	}
+	if cursor < 0 || cursor > head {
+		return domain.SyncStatus{}, domain.ErrResetRequired
+	}
+	pending := map[string]struct{}{}
+	for _, change := range storage.log {
+		if change.AccountID == accountID && change.Version > cursor && change.Version <= head {
+			pending[change.Table+"\x00"+change.ID] = struct{}{}
+		}
+	}
+	status := domain.SyncStatus{
+		Generation: storage.generations[accountID], Head: head, Cursor: cursor,
+		PendingRecords: int64(len(pending)),
+	}
+	var latest *domain.ChangeEvent
+	for index := range storage.events {
+		event := &storage.events[index]
+		if event.AccountID != accountID || event.Generation != status.Generation || event.Version > head {
+			continue
+		}
+		if latest == nil || event.Version > latest.Version {
+			latest = event
+		}
+	}
+	if latest != nil {
+		change := domain.LastChange{Client: "unknown"}
+		if latest.AcceptedAtMs != nil {
+			change.AcceptedAtMs = *latest.AcceptedAtMs
+		}
+		if latest.Submission != nil {
+			change.DeviceID, change.DeviceName, change.Client = latest.Submission.DeviceID, latest.Submission.DeviceName, latest.Submission.Client
+		} else if latest.OriginalSource != nil {
+			change.DeviceID, change.DeviceName, change.Client = latest.OriginalSource.DeviceID, latest.OriginalSource.DeviceName, latest.OriginalSource.Client
+		}
+		if change.DeviceName == "" && change.DeviceID != "" {
+			if device, exists := storage.devices[change.DeviceID]; exists && device.AccountID == accountID {
+				change.DeviceName = device.Name
+			}
+		}
+		status.LastChange = &change
+	}
+	return status, nil
+}
+
 func (storage *memoryStore) Bootstrap(accountID string, request domain.BootstrapRequest) (domain.BootstrapPage, error) {
 	storage.mu.Lock()
 	defer storage.mu.Unlock()

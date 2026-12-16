@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sync/mutations", s.authRequired(http.HandlerFunc(s.handlePush)))
 	mux.Handle("GET /api/sync/changes", s.authRequired(http.HandlerFunc(s.handlePull)))
 	mux.Handle("GET /api/sync/capabilities", s.authRequired(http.HandlerFunc(s.handleCapabilities)))
+	mux.Handle("GET /api/sync/status", s.authRequired(http.HandlerFunc(s.handleSyncStatus)))
 	mux.Handle("GET /api/sync/snapshots", s.authRequired(http.HandlerFunc(s.handleBootstrap)))
 	mux.Handle("GET /api/sync/manifests", s.authRequired(http.HandlerFunc(s.handleManifest)))
 	mux.Handle("GET /api/change-events", s.authRequired(http.HandlerFunc(s.handleChangeEvents)))
