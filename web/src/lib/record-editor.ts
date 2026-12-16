@@ -195,6 +195,19 @@ export function createDraft(table: string, snapshot: Record<string, unknown>): D
     draft._paid_basis = { text: paidByUnit ? 'unit' : 'total', mode: 'value' };
     draft._quantity_derived = { text: '0', mode: 'value' };
     draft._pricing_error = { text: '', mode: 'value' };
+    draft._last_price = {
+      text:
+        !isFreshBill && expense
+          ? (draft.original_amount_cents?.text ?? '').trim() !== ''
+            ? 'original'
+            : (draft.final_amount_cents?.text ?? '').trim() !== ''
+              ? 'final'
+              : ''
+          : '',
+      mode: 'value',
+    };
+    draft._discount_pending = { text: '0', mode: 'value' };
+    draft._discount_pending_side = { text: '', mode: 'value' };
   }
   return draft;
 }
@@ -253,6 +266,19 @@ export function billImplicitOriginalPlaceholder(draft: Draft): string | null {
     return null;
   const final = parseBillCents(draft.final_amount_cents?.text ?? '');
   return final !== null && final > 0n ? decimalAmount(new LosslessNumber(String(final))) : null;
+}
+
+export function billImplicitFinalPlaceholder(draft: Draft): string | null {
+  if (draft.transaction_type?.text !== 'expense') return null;
+  if (
+    (draft.final_amount_cents?.text ?? '').trim() !== '' ||
+    (draft.discount_amount_cents?.text ?? '').trim() !== ''
+  )
+    return null;
+  const original = parseBillCents(draft.original_amount_cents?.text ?? '');
+  return original !== null && original > 0n
+    ? decimalAmount(new LosslessNumber(String(original)))
+    : null;
 }
 
 export function billApproxUnit(draft: Draft, side: 'original' | 'paid'): string | null {
@@ -320,6 +346,21 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
     const raw = (next.discount_amount_cents?.text ?? '').trim();
     return raw === '' ? 0n : parseBillCents(raw);
   };
+  const lastPrice = () => next._last_price?.text ?? '';
+  const markLastPrice = (side: 'original' | 'final') => setText('_last_price', side);
+  const originalCents = () => {
+    const value = parseBillCents(next.original_amount_cents?.text ?? '');
+    return value !== null && value > 0n ? value : null;
+  };
+  const finalCents = () => parseBillCents(next.final_amount_cents?.text ?? '');
+  const hasOriginalText = () => (next.original_amount_cents?.text ?? '').trim() !== '';
+  const hasFinalText = () => (next.final_amount_cents?.text ?? '').trim() !== '';
+  const setDiscountText = (discount: bigint) => {
+    setText(
+      'discount_amount_cents',
+      discount > 0n ? decimalAmount(new LosslessNumber(String(discount))) : '',
+    );
+  };
   const exactUnit = (total: bigint | null, qty: bigint | null): bigint | null =>
     total !== null && qty !== null && qty > 0n && total >= 0n && total % qty === 0n
       ? total / qty
@@ -385,6 +426,9 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
     setText('_original_basis', 'total');
     setText('_paid_basis', 'total');
     setFlag('_quantity_derived', false);
+    setText('_last_price', expense && totalText !== '' ? 'original' : '');
+    setFlag('_discount_pending', false);
+    setText('_discount_pending_side', '');
     return next;
   }
 
@@ -400,26 +444,22 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
   const clearDerivedWhenOriginalCleared = () => {
     clear('original_amount_cents');
     clear('original_unit_price_cents');
-    if (!flag('_final_entered')) {
-      clear('final_amount_cents');
-      clear('unit_price_cents');
-      setText('_paid_basis', 'total');
-    }
-    if (!flag('_discount_entered')) clear('discount_amount_cents');
+    clear('discount_amount_cents');
     clear('discount_rate');
     setFlag('_original_entered', false);
+    setFlag('_discount_entered', false);
+    setFlag('_discount_pending', false);
+    setText('_discount_pending_side', '');
   };
   const clearDerivedWhenFinalCleared = () => {
     clear('final_amount_cents');
     clear('unit_price_cents');
-    if (!flag('_original_entered')) {
-      clear('original_amount_cents');
-      clear('original_unit_price_cents');
-      setText('_original_basis', 'total');
-    }
-    if (!flag('_discount_entered')) clear('discount_amount_cents');
+    clear('discount_amount_cents');
     clear('discount_rate');
     setFlag('_final_entered', false);
+    setFlag('_discount_entered', false);
+    setFlag('_discount_pending', false);
+    setText('_discount_pending_side', '');
   };
 
   if (!expense) {
@@ -538,7 +578,20 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
     const qty = parseBillQuantity(next.quantity.text);
     if (!keepOriginalUnit) setText('original_unit_price_cents', exactUnitText(original, qty));
     setFlag('_original_entered', true);
-    if (flag('_discount_entered')) {
+    if (flag('_final_entered') && hasFinalText()) {
+      const final = finalCents();
+      if (final !== null && final <= original) {
+        setDiscountText(original - final);
+        setText('discount_rate', discountRateInput(original, final));
+        setFlag('_discount_entered', false);
+      } else {
+        clear('discount_amount_cents');
+        clear('discount_rate');
+        setFlag('_discount_entered', false);
+        if (final !== null) setError('amount_out_of_range');
+      }
+    } else if (flag('_discount_pending')) {
+      // 优惠先录入且尚无价格时，按优惠待定推算实付，支持逐字输入价格。
       const discount = parseDiscount();
       if (discount !== null && discount <= original) {
         const final = original - discount;
@@ -551,16 +604,13 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
         clear('discount_rate');
         if (discount !== null) setError('amount_out_of_range');
       }
-    } else if (flag('_final_entered')) {
-      const final = parseBillCents(next.final_amount_cents.text);
+    } else if (hasFinalText()) {
+      const final = finalCents();
       if (final !== null && final <= original) {
-        const discount = original - final;
-        setText(
-          'discount_amount_cents',
-          discount > 0n ? decimalAmount(new LosslessNumber(String(discount))) : '',
-        );
+        setDiscountText(original - final);
         setText('discount_rate', discountRateInput(original, final));
         setFlag('_discount_entered', false);
+        setFlag('_final_entered', true);
       } else {
         clear('discount_amount_cents');
         clear('discount_rate');
@@ -568,10 +618,9 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
         if (final !== null) setError('amount_out_of_range');
       }
     } else {
-      set('final_amount_cents', original);
       clear('discount_amount_cents');
-      setText('unit_price_cents', exactUnitText(original, qty));
       clear('discount_rate');
+      clear('unit_price_cents');
       setFlag('_final_entered', false);
       setFlag('_discount_entered', false);
       setText('_paid_basis', 'total');
@@ -582,14 +631,10 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
     const qty = parseBillQuantity(next.quantity.text);
     if (!keepUnitPrice) setText('unit_price_cents', exactUnitText(final, qty));
     setFlag('_final_entered', true);
-    if (flag('_original_entered')) {
-      const original = parseBillCents(next.original_amount_cents.text);
-      if (original !== null && original > 0n && final <= original) {
-        const discount = original - final;
-        setText(
-          'discount_amount_cents',
-          discount > 0n ? decimalAmount(new LosslessNumber(String(discount))) : '',
-        );
+    if (flag('_original_entered') && hasOriginalText()) {
+      const original = originalCents();
+      if (original !== null && final <= original) {
+        setDiscountText(original - final);
         setText('discount_rate', discountRateInput(original, final));
         setFlag('_discount_entered', false);
       } else {
@@ -598,7 +643,7 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
         setFlag('_discount_entered', false);
         if (original !== null) setError('amount_out_of_range');
       }
-    } else if (flag('_discount_entered')) {
+    } else if (flag('_discount_pending')) {
       const discount = parseDiscount();
       if (discount === null) return;
       const original = final + discount;
@@ -617,6 +662,18 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
         setFlag('_original_entered', false);
         setText('_original_basis', 'total');
       }
+    } else if (hasOriginalText()) {
+      const original = originalCents();
+      if (original !== null && final <= original) {
+        setDiscountText(original - final);
+        setText('discount_rate', discountRateInput(original, final));
+        setFlag('_discount_entered', false);
+      } else {
+        clear('discount_amount_cents');
+        clear('discount_rate');
+        setFlag('_discount_entered', false);
+        if (original !== null) setError('amount_out_of_range');
+      }
     } else {
       clear('original_amount_cents');
       clear('original_unit_price_cents');
@@ -631,6 +688,15 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
   if (changed === 'original_amount_cents') {
     setText('_original_basis', 'total');
     settleQuantityDerived();
+    markLastPrice('original');
+    if (flag('_discount_pending')) {
+      const side = next._discount_pending_side?.text ?? '';
+      if (side === '') setText('_discount_pending_side', 'original');
+      else if (side === 'final') {
+        setFlag('_discount_pending', false);
+        setText('_discount_pending_side', '');
+      }
+    }
     const text = next.original_amount_cents.text;
     if (text.trim() === '') {
       clearDerivedWhenOriginalCleared();
@@ -649,7 +715,16 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
   }
 
   if (changed === 'original_unit_price_cents') {
+    markLastPrice('original');
     const text = next.original_unit_price_cents.text;
+    if (!shouldReverseQty('original_unit_price_cents') && flag('_discount_pending')) {
+      const side = next._discount_pending_side?.text ?? '';
+      if (side === '') setText('_discount_pending_side', 'original');
+      else if (side === 'final') {
+        setFlag('_discount_pending', false);
+        setText('_discount_pending_side', '');
+      }
+    }
     if (shouldReverseQty('original_unit_price_cents')) {
       setText('_reverse_qty_field', 'original_unit_price_cents');
       const original = effectiveOriginal();
@@ -717,6 +792,15 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
   if (changed === 'final_amount_cents') {
     setText('_paid_basis', 'total');
     settleQuantityDerived();
+    markLastPrice('final');
+    if (flag('_discount_pending')) {
+      const side = next._discount_pending_side?.text ?? '';
+      if (side === '') setText('_discount_pending_side', 'final');
+      else if (side === 'original') {
+        setFlag('_discount_pending', false);
+        setText('_discount_pending_side', '');
+      }
+    }
     const text = next.final_amount_cents.text;
     if (text.trim() === '') {
       clearDerivedWhenFinalCleared();
@@ -736,6 +820,17 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
 
   if (changed === 'unit_price_cents') {
     const text = next.unit_price_cents.text;
+    if (!shouldReverseQty('unit_price_cents')) {
+      markLastPrice('final');
+      if (flag('_discount_pending')) {
+        const side = next._discount_pending_side?.text ?? '';
+        if (side === '') setText('_discount_pending_side', 'final');
+        else if (side === 'original') {
+          setFlag('_discount_pending', false);
+          setText('_discount_pending_side', '');
+        }
+      }
+    }
     if (shouldReverseQty('unit_price_cents')) {
       setText('_reverse_qty_field', 'unit_price_cents');
       const final = parseBillCents(next.final_amount_cents.text);
@@ -798,65 +893,84 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
     const text = next.discount_amount_cents.text;
     const qty = parseBillQuantity(next.quantity.text);
     if (text.trim() === '') {
+      // 优惠清空视为 0：保留最近输入的一侧价格，另一侧同步为同值。
       setFlag('_discount_entered', false);
-      if (flag('_original_entered')) {
-        const original = parseBillCents(next.original_amount_cents.text);
-        if (original !== null && original > 0n) {
+      setFlag('_discount_pending', false);
+      setText('_discount_pending_side', '');
+      clear('discount_rate');
+      const original = originalCents();
+      const final = finalCents();
+      if (original !== null && final !== null) {
+        if (lastPrice() === 'final') {
+          set('original_amount_cents', final);
+          setText('original_unit_price_cents', exactUnitText(final, qty));
+          setFlag('_original_entered', false);
+          setText('_original_basis', 'total');
+        } else {
           set('final_amount_cents', original);
           setText('unit_price_cents', exactUnitText(original, qty));
-          clear('discount_rate');
           setFlag('_final_entered', false);
           setText('_paid_basis', 'total');
         }
-      } else if (flag('_final_entered')) {
+      } else if (original !== null) {
+        set('final_amount_cents', original);
+        setText('unit_price_cents', exactUnitText(original, qty));
+        setFlag('_final_entered', false);
+        setText('_paid_basis', 'total');
+      } else if (final !== null) {
+        set('original_amount_cents', final);
+        setText('original_unit_price_cents', exactUnitText(final, qty));
+        setFlag('_original_entered', false);
+        setText('_original_basis', 'total');
+      }
+      syncPricingMode();
+      return next;
+    }
+    setFlag('_discount_entered', true);
+    if (!hasOriginalText() && !hasFinalText()) {
+      setFlag('_discount_pending', true);
+      setText('_discount_pending_side', '');
+    } else {
+      setFlag('_discount_pending', false);
+      setText('_discount_pending_side', '');
+    }
+    const discount = parseBillCents(text);
+    if (discount === null) {
+      syncPricingMode();
+      return next;
+    }
+    const original = originalCents();
+    const final = finalCents();
+    // 优惠优先级最低：保留最近输入的一侧价格，重算更久未输入的另一侧。
+    const anchorOriginal = lastPrice() === 'final' && final !== null ? false : original !== null;
+    if (anchorOriginal && original !== null) {
+      if (discount <= original) {
+        const nextFinal = original - discount;
+        set('final_amount_cents', nextFinal);
+        setText('unit_price_cents', exactUnitText(nextFinal, qty));
+        setText('discount_rate', discountRateInput(original, nextFinal));
+        setFlag('_final_entered', false);
+        setText('_paid_basis', 'total');
+      } else {
+        clear('discount_rate');
+        setError('amount_out_of_range');
+      }
+    } else if (final !== null) {
+      const nextOriginal = final + discount;
+      if (nextOriginal > MAX_INT64) {
+        setError('amount_overflow');
+      } else if (nextOriginal <= 0n) {
         clear('original_amount_cents');
         clear('original_unit_price_cents');
         clear('discount_rate');
         setFlag('_original_entered', false);
         setText('_original_basis', 'total');
       } else {
-        clear('discount_rate');
-      }
-      syncPricingMode();
-      return next;
-    }
-    setFlag('_discount_entered', true);
-    const discount = parseBillCents(text);
-    if (discount === null) {
-      syncPricingMode();
-      return next;
-    }
-    if (flag('_original_entered')) {
-      const original = parseBillCents(next.original_amount_cents.text);
-      if (original !== null && original > 0n && discount <= original) {
-        const final = original - discount;
-        set('final_amount_cents', final);
-        setText('unit_price_cents', exactUnitText(final, qty));
-        setText('discount_rate', discountRateInput(original, final));
-        setFlag('_final_entered', false);
-        setText('_paid_basis', 'total');
-      } else {
-        clear('discount_rate');
-        if (original !== null) setError('amount_out_of_range');
-      }
-    } else if (flag('_final_entered')) {
-      const final = parseBillCents(next.final_amount_cents.text);
-      if (final !== null) {
-        const original = final + discount;
-        if (original > MAX_INT64) setError('amount_overflow');
-        else if (original <= 0n) {
-          clear('original_amount_cents');
-          clear('original_unit_price_cents');
-          clear('discount_rate');
-          setFlag('_original_entered', false);
-          setText('_original_basis', 'total');
-        } else {
-          set('original_amount_cents', original);
-          setText('original_unit_price_cents', exactUnitText(original, qty));
-          setText('discount_rate', discountRateInput(original, final));
-          setFlag('_original_entered', false);
-          setText('_original_basis', 'total');
-        }
+        set('original_amount_cents', nextOriginal);
+        setText('original_unit_price_cents', exactUnitText(nextOriginal, qty));
+        setText('discount_rate', discountRateInput(nextOriginal, final));
+        setFlag('_original_entered', false);
+        setText('_original_basis', 'total');
       }
     }
     syncPricingMode();
@@ -1074,10 +1188,10 @@ export function calculateBillPricingDraft(draft: Draft, changed: string): Draft 
             if (final !== null) setError('amount_out_of_range');
           }
         } else {
-          set('final_amount_cents', original);
+          // 未填实付时保留空占位，不再按原价自动补齐实付。
           clear('discount_amount_cents');
-          setText('unit_price_cents', exactUnitText(original, qty));
           clear('discount_rate');
+          clear('unit_price_cents');
           setFlag('_final_entered', false);
           setFlag('_discount_entered', false);
           setText('_paid_basis', 'total');
@@ -1238,6 +1352,23 @@ export function editedSnapshot(
         }
         continue;
       }
+    }
+    if (
+      table === 'bills' &&
+      field.name === 'final_amount_cents' &&
+      value.text.trim() === '' &&
+      (creating || pricingChanged) &&
+      draft.transaction_type.text === 'expense' &&
+      draft.discount_amount_cents.text.trim() === '' &&
+      draft.original_amount_cents.text.trim() !== ''
+    ) {
+      // 单步填原价时，实付合计默认等于原价合计。
+      try {
+        snapshot[field.name] = inputValue(field, draft.original_amount_cents.text);
+      } catch (error) {
+        throw new FieldError(field.name, error instanceof Error ? error.message : 'invalid');
+      }
+      continue;
     }
     if (
       !(
