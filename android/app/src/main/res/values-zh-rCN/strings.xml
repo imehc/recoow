@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">recoow</string>
+    <string name="app_name">记刻</string>
     <string name="tab_home">记录</string>
     <string name="tab_statistics">统计</string>
     <string name="tab_settings">设置</string>
