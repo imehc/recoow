@@ -28,13 +28,14 @@ class BillPricingTest {
         assertEquals("5.00", completed.amounts.discount)
         assertEquals(BillAmounts(4000, 500, 3500), completed.values())
 
-        // 3. 已有原价 100 和实付 80（优惠 20），再改优惠 15 保持原价 100、重算实付 85，且退格改原价不劫持数量。
+        // 3. 已有原价 100 和实付 80（优惠 20），最近改的是实付，再改优惠 15 保留实付 80 并重算原价 95。
+        // 退格改原价不劫持数量。
         val base = BillDraft(title = "午餐").editAmount(AmountField.ORIGINAL, "100").editFinalTotal("80")
         assertEquals("20.00", base.amounts.discount)
         val editedDiscount = base.editAmount(AmountField.DISCOUNT, "15")
-        assertEquals("100", editedDiscount.amounts.original)
-        assertEquals("85.00", editedDiscount.amounts.final)
-        assertEquals(BillAmounts(10000, 1500, 8500), editedDiscount.values())
+        assertEquals("95.00", editedDiscount.amounts.original)
+        assertEquals("80", editedDiscount.amounts.final)
+        assertEquals(BillAmounts(9500, 1500, 8000), editedDiscount.values())
         val backspaced = base.editAmount(AmountField.ORIGINAL, "10").editAmount(AmountField.ORIGINAL, "120")
         assertEquals(1L, backspaced.count)
         assertEquals("80", backspaced.amounts.final)
@@ -212,16 +213,35 @@ class BillPricingTest {
             BillType.EXPENSE, "dining", PaymentMethod.CASH, 1)
         val duplicate = BillDraft.from(record, duplicate = true)
         assertEquals(record.amounts, duplicate.values())
+        // 直接改价沿用复制来的固定优惠，另一侧随输入推算。
         assertEquals("110.00", duplicate.editFinalTotal("90").amounts.original)
         assertEquals(BillAmounts(2000, 2000, 0), duplicate.editFinalTotal("0").values())
 
-        val changedOriginal = duplicate.editAmount(AmountField.ORIGINAL, "").editAmount(AmountField.ORIGINAL, "120")
-        assertEquals("100.00", changedOriginal.amounts.final)
-        val changedPaid = changedOriginal.editFinalTotal("").editFinalTotal("130")
-        assertEquals("150.00", changedPaid.amounts.original)
-        assertEquals(BillAmounts(15000, 2000, 13000), changedPaid.values())
-        assertEquals(BillAmounts(18000, 1000, 17000), changedPaid.editAmount(AmountField.DISCOUNT, "10")
-            .editAmount(AmountField.ORIGINAL, "180").values())
+        // 清空实付后原价保留、优惠清空；再填实付按普通规则重算优惠，不再改原价。
+        val clearedFinal = duplicate.editFinalTotal("")
+        assertEquals("100.00", clearedFinal.amounts.original)
+        assertEquals("", clearedFinal.amounts.final)
+        assertEquals("", clearedFinal.amounts.discount)
+        assertEquals(BillAmounts(10000, 0, 10000), clearedFinal.values())
+        val refilledFinal = clearedFinal.editFinalTotal("90")
+        assertEquals("100.00", refilledFinal.amounts.original)
+        assertEquals("10.00", refilledFinal.amounts.discount)
+        assertEquals(BillAmounts(10000, 1000, 9000), refilledFinal.values())
+
+        // 清空原价后实付保留、优惠清空；再填原价按普通规则重算优惠。
+        val clearedOriginal = duplicate.editAmount(AmountField.ORIGINAL, "")
+        assertEquals("80.00", clearedOriginal.amounts.final)
+        assertEquals("", clearedOriginal.amounts.original)
+        assertEquals("", clearedOriginal.amounts.discount)
+        assertEquals(BillAmounts(8000, 0, 8000), clearedOriginal.values())
+        val refilledOriginal = clearedOriginal.editAmount(AmountField.ORIGINAL, "95")
+        assertEquals("80.00", refilledOriginal.amounts.final)
+        assertEquals("15.00", refilledOriginal.amounts.discount)
+        assertEquals(BillAmounts(9500, 1500, 8000), refilledOriginal.values())
+
+        val discounted = duplicate.editFinalTotal("90").editAmount(AmountField.DISCOUNT, "10")
+            .editAmount(AmountField.ORIGINAL, "180")
+        assertEquals(BillAmounts(18000, 1000, 17000), discounted.values())
         assertNull(duplicate.editAmount(AmountField.ORIGINAL, "19").values())
 
         val unitRecord = record.copy(quantity = 2, pricingMode = BillPricingMode.UNIT_PRICE,
@@ -235,6 +255,60 @@ class BillPricingTest {
         val noDiscount = BillDraft.from(record.copy(amounts = BillAmounts(10000, 0, 10000)), duplicate = true)
         assertEquals("110.00", noDiscount.editFinalTotal("110").amounts.original)
         assertEquals(BillAmounts(9000, 0, 9000), noDiscount.editAmount(AmountField.ORIGINAL, "90").values())
+    }
+
+    @Test fun discountLowestPriorityRecencyPlaceholdersAndQuantityTotals() {
+        // 只填原价：实付保持空并使用占位，不再自动镜像；保存时默认同原价。
+        val originalOnly = BillDraft(title = "原价").editAmount(AmountField.ORIGINAL, "100")
+        assertEquals("", originalOnly.amounts.final)
+        assertEquals(10000L, originalOnly.implicitFinalPlaceholder)
+        assertEquals(BillAmounts(10000, 0, 10000), originalOnly.values())
+
+        // 填原价后再填实付：优惠自动为差额。
+        val both = originalOnly.editFinalTotal("80")
+        assertEquals("20.00", both.amounts.discount)
+
+        // 优惠优先级最低：改优惠保留最近输入的一侧，重算更久未输入的另一侧。
+        val recentPaid = BillDraft(title = "先实付").editFinalTotal("70").editAmount(AmountField.DISCOUNT, "10")
+        assertEquals("70", recentPaid.amounts.final)
+        assertEquals("80.00", recentPaid.amounts.original)
+        val recentOriginal = BillDraft(title = "先原价").editAmount(AmountField.ORIGINAL, "90")
+            .editAmount(AmountField.DISCOUNT, "10")
+        assertEquals("90", recentOriginal.amounts.original)
+        assertEquals("80.00", recentOriginal.amounts.final)
+
+        // 清空优惠视为 0，保留最近输入的一侧并同步另一侧。
+        val clearedDiscount = BillDraft(title = "清优惠").editFinalTotal("80")
+            .editAmount(AmountField.ORIGINAL, "100").editAmount(AmountField.DISCOUNT, "")
+        assertEquals("100", clearedDiscount.amounts.original)
+        assertEquals("100.00", clearedDiscount.amounts.final)
+
+        // 清空实付保留原价并清空优惠，占位与保存默认同原价。
+        val clearedPaid = both.editFinalTotal("")
+        assertEquals("100", clearedPaid.amounts.original)
+        assertEquals("", clearedPaid.amounts.final)
+        assertEquals("", clearedPaid.amounts.discount)
+        assertEquals(BillAmounts(10000, 0, 10000), clearedPaid.values())
+
+        // 清空原价保留实付并清空优惠，保存默认同实付。
+        val clearedOriginal = both.editAmount(AmountField.ORIGINAL, "")
+        assertEquals("80", clearedOriginal.amounts.final)
+        assertEquals("", clearedOriginal.amounts.discount)
+        assertEquals(BillAmounts(8000, 0, 8000), clearedOriginal.values())
+
+        // 两个价格都为空时优惠先待定，填任一侧价格后再联动；逐字输入价格不丢优惠。
+        val pendingDiscount = BillDraft(title = "待定优惠").editAmount(AmountField.DISCOUNT, "15")
+        assertEquals("", pendingDiscount.amounts.original)
+        assertEquals("", pendingDiscount.amounts.final)
+        assertEquals("85.00", pendingDiscount.editAmount(AmountField.ORIGINAL, "100").amounts.final)
+
+        // 一件填好原价和实付后改数量：实付不变，原价与优惠保持不变，只刷新单价。
+        val quantityChanged = BillDraft(title = "改数量").editAmount(AmountField.ORIGINAL, "100")
+            .editFinalTotal("80").withQuantity("3")
+        assertEquals(BillAmounts(10000, 2000, 8000), quantityChanged.values())
+        assertEquals("100", quantityChanged.amounts.original)
+        assertEquals("20.00", quantityChanged.amounts.discount)
+        assertEquals("80", quantityChanged.amounts.final)
     }
 
     @Test fun rejectsInvalidInputsAndOverflow() {

@@ -149,6 +149,7 @@
   <string name="amount_required">Enter original or paid amount</string>
   <string name="amount_overflow">Amount times quantity exceeds the supported range</string>
   <string name="same_as_paid_placeholder">Same as paid %1$s</string>
+  <string name="same_as_original_placeholder">Same as original %1$s</string>
   <string name="approx_unit_price">~%1$s/unit</string>
   <string name="quantity_reverse_hint">Enter quantity, or enter unit price to calculate from total</string>
   <string name="quantity_not_divisible">Cannot divide evenly by this unit price. Adjust unit price or enter quantity.</string>
