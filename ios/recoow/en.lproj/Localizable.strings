@@ -1347,3 +1347,9 @@
 "客户端与服务器不兼容，同步已暂停。本机资料已保留，请更新后重新开启同步。" = "Sync is paused because the app and server are incompatible. Your local data is preserved. Update, then enable sync again.";
 "有记录需要确认保留的内容，其他记录可继续同步。" = "Some records need your review. Other records can continue syncing.";
 "同步尚未完成，本机资料已保留，稍后会自动重试。" = "Sync is not complete. Your local data is preserved and sync will retry automatically.";
+"本机待上传" = "On this device";
+"服务端待拉取" = "On server";
+"已是最新" = "Up to date";
+"最近更新" = "Last updated";
+"其他设备" = "Another device";
+"暂无更新记录" = "No updates yet";

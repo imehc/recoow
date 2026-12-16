@@ -11,6 +11,7 @@ final class AppContainer {
     @ObservationIgnored let changeLogRepository: ChangeLogRepository
     @ObservationIgnored let cloudSyncConfig: RecoowSyncConfig
     @ObservationIgnored let syncProgress: SyncProgressStore
+    @ObservationIgnored let syncServerStatus: SyncServerStatusStore
     @ObservationIgnored let locationService: LocationService
     @ObservationIgnored let trackRepository: TrackRepository
     @ObservationIgnored let decisionRepository: DecisionRepository
@@ -44,6 +45,7 @@ final class AppContainer {
         changeLogRepository: ChangeLogRepository,
         cloudSyncConfig: RecoowSyncConfig,
         syncProgress: SyncProgressStore,
+        syncServerStatus: SyncServerStatusStore,
         locationService: LocationService,
         trackRepository: TrackRepository,
         decisionRepository: DecisionRepository,
@@ -70,6 +72,7 @@ final class AppContainer {
         self.changeLogRepository = changeLogRepository
         self.cloudSyncConfig = cloudSyncConfig
         self.syncProgress = syncProgress
+        self.syncServerStatus = syncServerStatus
         self.locationService = locationService
         self.trackRepository = trackRepository
         self.decisionRepository = decisionRepository
@@ -240,12 +243,14 @@ final class AppContainer {
 
         let notificationScheduler = LocalNotificationScheduler()
         let syncProgress = SyncProgressStore()
+        let syncServerStatus = SyncServerStatusStore()
         let syncEngine: any SyncEngine = RemoteSyncEngine(
             database: database,
             config: cloudSyncConfig,
             api: cloudSyncAPI,
             scheduler: notificationScheduler,
-            progress: syncProgress
+            progress: syncProgress,
+            serverStatus: syncServerStatus
         )
         let mediaAssetRepository = MediaAssetRepository(
             database: database,
@@ -292,6 +297,7 @@ final class AppContainer {
             changeLogRepository: changeLogRepository,
             cloudSyncConfig: cloudSyncConfig,
             syncProgress: syncProgress,
+            syncServerStatus: syncServerStatus,
             locationService: locationService,
             trackRepository: trackRepository,
             decisionRepository: decisionRepository,

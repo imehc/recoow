@@ -1,5 +1,42 @@
 import Foundation
 
+nonisolated struct CloudSyncLastChange: Decodable, Sendable {
+    let deviceID: String
+    let deviceName: String
+    let client: String
+    let acceptedAtMs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case client
+        case acceptedAtMs = "accepted_at_ms"
+    }
+}
+
+nonisolated struct CloudSyncStatus: Decodable, Sendable {
+    let generation: String
+    let head: Int64
+    let cursor: Int64
+    let pendingRecords: Int
+    let lastChange: CloudSyncLastChange?
+
+    enum CodingKeys: String, CodingKey {
+        case generation, head, cursor
+        case pendingRecords = "pending_records"
+        case lastChange = "last_change"
+    }
+}
+
+extension RecoowAPIClient {
+    func syncStatus(generation: String, cursor: Int64) async throws -> CloudSyncStatus {
+        let data = try await send(path: "/api/sync/status", method: "GET", body: nil, auth: true,
+                                  query: [URLQueryItem(name: "generation", value: generation),
+                                          URLQueryItem(name: "cursor", value: "\(cursor)")])
+        return try JSONDecoder().decode(CloudSyncStatus.self, from: data)
+    }
+}
+
 nonisolated struct CloudDataset: Decodable, Sendable {
     let generation: String
     let head: Int64
