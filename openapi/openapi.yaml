@@ -377,6 +377,61 @@ paths:
         - deviceToken: []
         - sessionToken: []
         - sessionCookie: []
+  /api/sync/status:
+    get:
+      operationId: getSyncStatus
+      summary: 获取当前游标之后尚未拉取的记录数与最近一次云端变更来源
+      tags:
+        - Sync
+      parameters:
+        - name: generation
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 数据集世代
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: 本端已接收游标
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStatus'
+        '400':
+          description: 请求不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效或已失效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 冲突或需要重新同步
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+        - deviceToken: []
+        - sessionToken: []
+        - sessionCookie: []
   /api/media/objects/{key}:
     put:
       operationId: putMediaObject
@@ -9807,6 +9862,56 @@ components:
         - generation
         - head
         - min_cursor
+    SyncStatus:
+      type: object
+      properties:
+        generation:
+          type: string
+          description: 数据集世代
+        head:
+          type: integer
+          format: int64
+          description: 最新云端版本
+        cursor:
+          type: integer
+          format: int64
+          description: 本端已接收游标
+        pending_records:
+          type: integer
+          format: int64
+          description: 服务端尚未同步到本端的记录数（按表与记录去重）
+        last_change:
+          allOf:
+            - $ref: '#/components/schemas/SyncStatusLastChange'
+          nullable: true
+          description: 最近一次云端变更的来源设备与时间
+      required:
+        - generation
+        - head
+        - cursor
+        - pending_records
+        - last_change
+    SyncStatusLastChange:
+      type: object
+      properties:
+        device_id:
+          type: string
+          description: 变更来源设备ID
+        device_name:
+          type: string
+          description: 变更来源设备名称
+        client:
+          $ref: '#/components/schemas/ClientType'
+          description: 变更来源客户端
+        accepted_at_ms:
+          type: integer
+          format: int64
+          description: 云端接收时间（毫秒时间戳）
+      required:
+        - device_id
+        - device_name
+        - client
+        - accepted_at_ms
     ClientType:
       type: string
       enum:

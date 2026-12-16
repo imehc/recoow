@@ -69,13 +69,18 @@ class BillsFlowTest {
         text("bill_title", title); text("amount_original", "100"); text("amount_rate", "8.8")
         scroll("bill_final_total"); compose.onNodeWithTag("bill_final_total").assertTextContains("88.00")
         text("amount_original", "200")
-        compose.onNodeWithTag("bill_final_total").assertTextContains("188.00")
+        // 改原价保留已填实付，优惠按差额重算。
+        compose.onNodeWithTag("bill_final_total").assertTextContains("88.00")
+        compose.onNodeWithTag("amount_discount").assertTextContains("112.00")
         compose.activityRule.scenario.recreate()
-        scroll("bill_final_total"); compose.onNodeWithTag("bill_final_total").assertTextContains("188.00")
+        scroll("bill_final_total"); compose.onNodeWithTag("bill_final_total").assertTextContains("88.00")
         scroll("bill_title"); compose.onNodeWithTag("bill_title").assertTextContains(title)
         compose.onNodeWithTag("bill_save").performClick(); ready()
         compose.waitUntil(10_000) { viewModel.draft.value == null && viewModel.state.value.bills.any { it.title == title } }
-        assertEquals(18_800L, viewModel.state.value.bills.single { it.title == title }.amounts.final)
+        val saved = viewModel.state.value.bills.single { it.title == title }
+        assertEquals(20_000L, saved.amounts.original)
+        assertEquals(11_200L, saved.amounts.discount)
+        assertEquals(8_800L, saved.amounts.final)
         // 复制动作已收进详情页顶栏「⋯」菜单。
         compose.onNodeWithTag("bill_detail_more").performClick()
         compose.onNodeWithText(label(BillsR.string.copy)).performClick()

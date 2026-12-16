@@ -91,10 +91,60 @@ class SyncEngine(private val credentials: CredentialStore, private val apiProvid
         finally { mutableState.update { it.copy(running = false) } }
     } }
 
-    override suspend fun refresh() = withContext(Dispatchers.IO) { mutex.withLock {
-        try { refreshState() } catch (cancelled: CancellationException) { throw cancelled
+    override suspend fun refresh() = withContext(Dispatchers.IO) {
+        try { mutex.withLock { refreshState() } } catch (cancelled: CancellationException) { throw cancelled
         } catch (error: Exception) { mutableState.update { it.copy(loaded = true, problem = problem(error)) } }
+        // 首页同步详情需要云端待拉取数量与最近更新来源；不占用同步互斥锁，读取失败不影响本地状态。
+        refreshServerStatus()
+    }
+
+    private suspend fun refreshServerStatus() {
+        val connection = credentials.load() ?: return
+        if (!preferences.enabled(connection)) return
+        val target = store.host.access { db ->
+            db.records().activeScope()?.let { scope -> db.records().target(scope) }
+        } ?: return
+        try {
+            val api = apiProvider.create(connection.endpoint, connection.token)
+            val raw = decodeObject(api.get("api/sync/status", mapOf(
+                "generation" to target.generation, "cursor" to target.receivedCursor.toString())))
+            val pending = raw["pending_records"]?.jsonPrimitive?.longOrNull?.takeIf { it in 0..Int.MAX_VALUE } ?: return
+            val last = raw["last_change"]?.takeIf { it != JsonNull }?.jsonObject?.let { change ->
+                SyncLastChange(
+                    deviceId = change["device_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    deviceName = change["device_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    client = change["client"]?.jsonPrimitive?.contentOrNull ?: "unknown",
+                    acceptedAtMs = change["accepted_at_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+            }
+            if (credentials.load() != connection || !preferences.enabled(connection)) return
+            mutableState.update { it.copy(serverPending = pending.toInt(), lastChange = last) }
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (_: Exception) { /* 旧版服务端、离线或状态变化时保留上次展示。 */ }
+    }
+
+    override suspend fun resetRetry() = withContext(Dispatchers.IO) { mutex.withLock {
+        try {
+            store.host.access { db ->
+                val scope = db.records().activeScope() ?: return@access
+                val target = db.records().target(scope) ?: return@access
+                if (target.nextAttemptAt != 0L || target.failureCount != 0) {
+                    db.records().put(target.copy(nextAttemptAt = 0, failureCount = 0))
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (_: Exception) { /* 本地目标尚未建立时无需处理。 */ }
     } }
+
+    override suspend fun nextRetryDelayMillis(): Long = withContext(Dispatchers.IO) {
+        val nextAttempt = try {
+            store.host.access { db ->
+                db.records().activeScope()?.let { scope -> db.records().target(scope)?.nextAttemptAt } ?: 0L
+            }
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (_: Exception) { 0L }
+        maxOf(0L, nextAttempt - System.currentTimeMillis())
+    }
 
     override suspend fun refreshCompatibilityIfPaused() = withContext(Dispatchers.IO) {
         compatibilityMutex.lock()

@@ -18,6 +18,22 @@ type DatasetState struct {
 	MinCursor  int64  `json:"minCursor"`
 }
 
+// SyncStatus 是本端游标视角下的云端同步概况，不包含记录内容。
+type SyncStatus struct {
+	Generation     string      `json:"generation"`
+	Head           int64       `json:"head"`
+	Cursor         int64       `json:"cursor"`
+	PendingRecords int64       `json:"pending_records"`
+	LastChange     *LastChange `json:"last_change"`
+}
+
+type LastChange struct {
+	DeviceID     string `json:"device_id"`
+	DeviceName   string `json:"device_name"`
+	Client       string `json:"client"`
+	AcceptedAtMs int64  `json:"accepted_at_ms"`
+}
+
 type BootstrapRequest struct {
 	Generation string
 	Watermark  int64

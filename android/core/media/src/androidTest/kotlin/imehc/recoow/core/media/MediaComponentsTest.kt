@@ -21,6 +21,7 @@ import imehc.recoow.core.domain.media.*
 import imehc.recoow.core.domain.records.RecordChange
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.*
@@ -139,8 +140,39 @@ class MediaComponentsTest {
         }
     }
 
-    private class FilesRepository : MediaRepository {
-        override val assets = flowOf(emptyList<MediaAsset>())
+    @Test fun assetPickerShowsThreeOrFourColumnsAndFiltersByTitle() {
+        val assets = (1..8).map { i ->
+            MediaAsset("asset-$i", listOf("周末早餐", "沿途随拍", null)[(i - 1) % 3], "image/png", 12000, "demo",
+                400, 400, i.toLong(), 0)
+        }
+        var picked: String? = null
+        compose.setContent { RecoowTheme { AssetPicker(FilesRepository(flowOf(assets)), {}, { picked = it }) } }
+        compose.onNodeWithTag("asset_picker_grid").assertIsDisplayed()
+        val top = compose.onNodeWithTag("asset_option_asset-1").fetchSemanticsNode().boundsInRoot.top
+        val firstRowCount = (1..4).count { i ->
+            val bounds = compose.onNodeWithTag("asset_option_asset-$i").fetchSemanticsNode().boundsInRoot
+            kotlin.math.abs(bounds.top - top) < 2f
+        }
+        val widthDp = compose.onNodeWithTag("asset_picker_grid").fetchSemanticsNode().boundsInRoot.width /
+            context.resources.displayMetrics.density
+        assertEquals(if (widthDp >= 600f) 4 else 3, firstRowCount)
+
+        compose.onNodeWithTag("asset_search_toggle").performClick()
+        compose.onNodeWithTag("asset_search_field").performTextInput("早餐")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("asset_option_asset-2").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("asset_option_asset-1").assertExists()
+        compose.onNodeWithTag("asset_option_asset-2").assertDoesNotExist()
+
+        compose.onNodeWithTag("asset_search_field").performTextClearance()
+        compose.onNodeWithTag("asset_search_field").performTextInput(context.getString(R.string.untitled))
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("asset_option_asset-3").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("asset_option_asset-1").assertDoesNotExist()
+        compose.onNodeWithTag("asset_option_asset-3").performClick()
+        compose.runOnIdle { assertEquals("asset-3", picked) }
+    }
+
+    private class FilesRepository(assetFlow: Flow<List<MediaAsset>> = flowOf(emptyList())) : MediaRepository {
+        override val assets = assetFlow
         override fun observeContent(locator: MediaLocator) = flowOf(ResolvedMedia(MediaAvailability.READY, locator.draft))
         override suspend fun resolve(locator: MediaLocator) = ResolvedMedia(MediaAvailability.READY, locator.draft)
         override suspend fun createImage(content: PreparedMedia, title: String?) = error("Not used")

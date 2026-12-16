@@ -6,6 +6,11 @@ nonisolated enum PricingSideBasis: Equatable {
     case unit
 }
 
+nonisolated enum PriceSide: Equatable {
+    case original
+    case final
+}
+
 /// 金额输入错误分类；存在错误时禁止保存，但不清空用户已填写的其他字段。
 nonisolated enum BillPricingError: Equatable {
     case quantityNotDivisible
@@ -184,8 +189,11 @@ nonisolated struct BillPricingDraft: Equatable {
     var quantityDerived = false
     var reverseQuantityField: ReverseUnitField? = nil
     var error: BillPricingError? = nil
+    var lastPrice: PriceSide? = nil
+    var discountPending = false
+    var discountPendingSide: PriceSide? = nil
     let source: Source?
-    private let isDuplicate: Bool
+    private var isDuplicate: Bool
 
     init(
         billType: BillType = .expense,
@@ -203,6 +211,9 @@ nonisolated struct BillPricingDraft: Equatable {
         paidSideBasis: PricingSideBasis = .total,
         quantityDerived: Bool = false,
         error: BillPricingError? = nil,
+        lastPrice: PriceSide? = nil,
+        discountPending: Bool = false,
+        discountPendingSide: PriceSide? = nil,
         source: Source? = nil,
         isDuplicate: Bool = false
     ) {
@@ -221,6 +232,9 @@ nonisolated struct BillPricingDraft: Equatable {
         self.paidSideBasis = paidSideBasis
         self.quantityDerived = quantityDerived
         self.error = error
+        self.lastPrice = lastPrice
+        self.discountPending = discountPending
+        self.discountPendingSide = discountPendingSide
         self.source = source
         self.isDuplicate = isDuplicate
     }
@@ -248,6 +262,7 @@ nonisolated struct BillPricingDraft: Equatable {
                 unitPriceText: unitText,
                 finalEntered: true,
                 paidSideBasis: paidByUnit ? .unit : .total,
+                lastPrice: .original,
                 source: Source(
                     quantity: bill.quantity,
                     billType: type,
@@ -299,6 +314,7 @@ nonisolated struct BillPricingDraft: Equatable {
             finalEntered: paidByUnit || bill.discountAmountCents == 0,
             originalSideBasis: originalByUnit ? .unit : .total,
             paidSideBasis: paidByUnit ? .unit : .total,
+            lastPrice: .original,
             source: Source(
                 quantity: bill.quantity,
                 billType: type,
@@ -353,6 +369,11 @@ nonisolated struct BillPricingDraft: Equatable {
         return BillPricing.parseCents(finalTotalText).flatMap { $0 > 0 ? $0 : nil }
     }
 
+    var implicitFinalPlaceholderCents: Int64? {
+        guard billType == .expense, trimmedEmpty(finalTotalText), trimmedEmpty(discountText), !trimmedEmpty(originalTotalText) else { return nil }
+        return BillPricing.parseCents(originalTotalText).flatMap { $0 > 0 ? $0 : nil }
+    }
+
     var approxOriginalUnitCents: Int64? {
         guard billType == .expense, let qty = quantity, qty > 1, trimmedEmpty(originalUnitText),
               let total = effectiveOriginalTotalCents else { return nil }
@@ -399,7 +420,14 @@ nonisolated struct BillPricingDraft: Equatable {
             guard let u = BillPricing.parseCents(originalUnitText),
                   BillPricing.total(unit: u, quantity: qty) != nil else { return nil }
         }
-        guard let final = BillPricing.parseCents(finalTotalText) else { return nil }
+        let final: Int64
+        if trimmedEmpty(finalTotalText) && trimmedEmpty(discountText) && !trimmedEmpty(originalTotalText) {
+            guard let parsed = BillPricing.parseCents(originalTotalText) else { return nil }
+            final = parsed
+        } else {
+            guard let parsed = BillPricing.parseCents(finalTotalText) else { return nil }
+            final = parsed
+        }
         let original: Int64
         if trimmedEmpty(originalTotalText) && trimmedEmpty(discountText) {
             original = final
@@ -450,7 +478,8 @@ nonisolated struct BillPricingDraft: Equatable {
         if !keepOriginalUnit { next.originalUnitText = next.exactUnitText(total: original, qty: qty) }
         next.originalEntered = true
         next.error = nil
-        if next.discountEntered {
+        if isDuplicate {
+            next.discountEntered = true
             if let discount = next.discountCents(), discount <= original {
                 let final = original - discount
                 next.finalTotalText = BillPricing.formatCents(final)
@@ -462,28 +491,52 @@ nonisolated struct BillPricingDraft: Equatable {
                 next.rateText = ""
                 next.error = next.discountCents() != nil ? .amountOutOfRange : nil
             }
-        } else if next.finalEntered {
-            if let final = BillPricing.parseCents(next.finalTotalText), final <= original {
-                let discount = original - final
-                next.discountText = discount > 0 ? BillPricing.formatCents(discount) : ""
-                next.rateText = BillPricing.rateInput(original: original, final: final)
-                next.discountEntered = false
-            } else {
-                next.discountText = ""
-                next.rateText = ""
-                next.discountEntered = false
-                next.error = BillPricing.parseCents(next.finalTotalText) != nil ? .amountOutOfRange : nil
-            }
+            return next
+        }
+        if next.finalEntered, !trimmedEmpty(next.finalTotalText) {
+            next.applyDiscountFromFinal(original: original, qty: qty)
+        } else if next.discountPending {
+            next.applyPendingDiscountFromOriginal(original: original, qty: qty)
+        } else if !trimmedEmpty(next.finalTotalText) {
+            next.finalEntered = true
+            next.applyDiscountFromFinal(original: original, qty: qty)
         } else {
-            next.finalTotalText = BillPricing.formatCents(original)
             next.discountText = ""
-            next.unitPriceText = next.exactUnitText(total: original, qty: qty)
             next.rateText = ""
+            next.unitPriceText = ""
             next.finalEntered = false
             next.discountEntered = false
             next.paidSideBasis = .total
         }
         return next
+    }
+
+    private mutating func applyDiscountFromFinal(original: Int64, qty: Int64?) {
+        if let final = BillPricing.parseCents(finalTotalText), final <= original {
+            let discount = original - final
+            discountText = discount > 0 ? BillPricing.formatCents(discount) : ""
+            rateText = BillPricing.rateInput(original: original, final: final)
+            discountEntered = false
+        } else {
+            discountText = ""
+            rateText = ""
+            discountEntered = false
+            error = BillPricing.parseCents(finalTotalText) != nil ? .amountOutOfRange : nil
+        }
+    }
+
+    private mutating func applyPendingDiscountFromOriginal(original: Int64, qty: Int64?) {
+        if let discount = discountCents(), discount <= original {
+            let final = original - discount
+            finalTotalText = BillPricing.formatCents(final)
+            unitPriceText = exactUnitText(total: final, qty: qty)
+            rateText = BillPricing.rateInput(original: original, final: final)
+            finalEntered = false
+            paidSideBasis = .total
+        } else {
+            rateText = ""
+            error = discountCents() != nil ? .amountOutOfRange : nil
+        }
     }
 
     private func applyFromFinal(_ final: Int64, keepUnitPrice: Bool) -> BillPricingDraft {
@@ -492,37 +545,34 @@ nonisolated struct BillPricingDraft: Equatable {
         if !keepUnitPrice { next.unitPriceText = next.exactUnitText(total: final, qty: qty) }
         next.finalEntered = true
         next.error = nil
-        if next.originalEntered {
-            if let original = BillPricing.parseCents(next.originalTotalText), original > 0, final <= original {
-                let discount = original - final
-                next.discountText = discount > 0 ? BillPricing.formatCents(discount) : ""
-                next.rateText = BillPricing.rateInput(original: original, final: final)
-                next.discountEntered = false
-            } else {
-                next.discountText = ""
-                next.rateText = ""
-                next.discountEntered = false
-                next.error = BillPricing.parseCents(next.originalTotalText) != nil ? .amountOutOfRange : nil
-            }
-        } else if next.discountEntered {
+        if isDuplicate {
             guard let discount = next.discountCents() else { return next }
             guard let original = BillPricing.sum(final, discount) else {
                 next.error = .amountOverflow
                 return next
             }
+            next.discountEntered = true
+            next.originalEntered = false
             if original <= 0 {
                 next.originalTotalText = ""
                 next.originalUnitText = ""
                 next.rateText = ""
-                next.originalEntered = false
                 next.originalSideBasis = .total
             } else {
                 next.originalTotalText = BillPricing.formatCents(original)
                 next.originalUnitText = next.exactUnitText(total: original, qty: qty)
                 next.rateText = BillPricing.rateInput(original: original, final: final)
-                next.originalEntered = false
                 next.originalSideBasis = .total
             }
+            return next
+        }
+        if next.originalEntered, !trimmedEmpty(next.originalTotalText) {
+            next.applyDiscountFromOriginal(final: final)
+        } else if next.discountPending {
+            next.applyPendingDiscountFromFinal(final: final, qty: qty)
+        } else if !trimmedEmpty(next.originalTotalText) {
+            next.originalEntered = true
+            next.applyDiscountFromOriginal(final: final)
         } else {
             next.originalTotalText = ""
             next.originalUnitText = ""
@@ -533,6 +583,39 @@ nonisolated struct BillPricingDraft: Equatable {
             next.originalSideBasis = .total
         }
         return next
+    }
+
+    private mutating func applyDiscountFromOriginal(final: Int64) {
+        if let original = BillPricing.parseCents(originalTotalText), original > 0, final <= original {
+            let discount = original - final
+            discountText = discount > 0 ? BillPricing.formatCents(discount) : ""
+            rateText = BillPricing.rateInput(original: original, final: final)
+            discountEntered = false
+        } else {
+            discountText = ""
+            rateText = ""
+            discountEntered = false
+            error = BillPricing.parseCents(originalTotalText) != nil ? .amountOutOfRange : nil
+        }
+    }
+
+    private mutating func applyPendingDiscountFromFinal(final: Int64, qty: Int64?) {
+        guard let discount = discountCents() else { return }
+        guard let original = BillPricing.sum(final, discount) else {
+            error = .amountOverflow
+            return
+        }
+        originalEntered = false
+        originalSideBasis = .total
+        if original <= 0 {
+            originalTotalText = ""
+            originalUnitText = ""
+            rateText = ""
+        } else {
+            originalTotalText = BillPricing.formatCents(original)
+            originalUnitText = exactUnitText(total: original, qty: qty)
+            rateText = BillPricing.rateInput(original: original, final: final)
+        }
     }
 
     private func shouldReverseQuantity(_ field: ReverseUnitField) -> Bool {
@@ -554,34 +637,29 @@ nonisolated struct BillPricingDraft: Equatable {
         else { originalEntered = false }
     }
 
+    // 清空原价或实付时保留另一侧价格并清空优惠；复制草稿的固定优惠随之失效，重新输入后按普通规则重算优惠。
     private mutating func clearDerivedWhenOriginalCleared() {
         originalTotalText = ""
         originalUnitText = ""
-        if !finalEntered {
-            finalTotalText = ""
-            unitPriceText = ""
-            paidSideBasis = .total
-        }
-        if !discountEntered {
-            discountText = ""
-        }
+        discountText = ""
         rateText = ""
         originalEntered = false
+        discountEntered = false
+        discountPending = false
+        discountPendingSide = nil
+        isDuplicate = false
     }
 
     private mutating func clearDerivedWhenFinalCleared() {
         finalTotalText = ""
         unitPriceText = ""
-        if !originalEntered {
-            originalTotalText = ""
-            originalUnitText = ""
-            originalSideBasis = .total
-        }
-        if !discountEntered {
-            discountText = ""
-        }
+        discountText = ""
         rateText = ""
         finalEntered = false
+        discountEntered = false
+        discountPending = false
+        discountPendingSide = nil
+        isDuplicate = false
     }
 
     func editingOriginalTotal(_ text: String) -> BillPricingDraft {
@@ -590,12 +668,24 @@ nonisolated struct BillPricingDraft: Equatable {
         next.originalSideBasis = .total
         next.settleQuantityDerived()
         next.error = nil
+        next.lastPrice = .original
+        if next.discountPending {
+            switch next.discountPendingSide {
+            case nil:
+                next.discountPendingSide = .original
+            case .final:
+                next.discountPending = false
+                next.discountPendingSide = nil
+            default:
+                break
+            }
+        }
         guard billType == .expense else { return next }
-        next.keepDiscountForPriceEdit(original: true)
         if trimmedEmpty(text) {
             next.clearDerivedWhenOriginalCleared()
             return next
         }
+        next.keepDiscountForPriceEdit(original: true)
         guard let original = BillPricing.parseCents(text), original > 0 else {
             next.originalUnitText = ""
             next.rateText = ""
@@ -636,11 +726,23 @@ nonisolated struct BillPricingDraft: Equatable {
         next.originalSideBasis = .unit
         next.quantityDerived = false
         next.reverseQuantityField = nil
-        next.keepDiscountForPriceEdit(original: true)
+        next.lastPrice = .original
+        if next.discountPending {
+            switch next.discountPendingSide {
+            case nil:
+                next.discountPendingSide = .original
+            case .final:
+                next.discountPending = false
+                next.discountPendingSide = nil
+            default:
+                break
+            }
+        }
         if trimmedEmpty(text) {
             next.clearDerivedWhenOriginalCleared()
             return next
         }
+        next.keepDiscountForPriceEdit(original: true)
         guard let unit = BillPricing.parseCents(text) else {
             next.originalTotalText = ""
             next.rateText = ""
@@ -674,16 +776,28 @@ nonisolated struct BillPricingDraft: Equatable {
         next.paidSideBasis = .total
         next.settleQuantityDerived()
         next.error = nil
+        next.lastPrice = .final
+        if next.discountPending {
+            switch next.discountPendingSide {
+            case nil:
+                next.discountPendingSide = .final
+            case .original:
+                next.discountPending = false
+                next.discountPendingSide = nil
+            default:
+                break
+            }
+        }
         if billType != .expense {
             next.finalEntered = !trimmedEmpty(text)
             next.unitPriceText = next.exactUnitText(total: BillPricing.parseCents(text), qty: next.quantity)
             return next
         }
-        next.keepDiscountForPriceEdit(original: false)
         if trimmedEmpty(text) {
             next.clearDerivedWhenFinalCleared()
             return next
         }
+        next.keepDiscountForPriceEdit(original: false)
         guard let final = BillPricing.parseCents(text) else {
             next.unitPriceText = ""
             next.rateText = ""
@@ -725,12 +839,24 @@ nonisolated struct BillPricingDraft: Equatable {
         next.paidSideBasis = .unit
         next.quantityDerived = false
         next.reverseQuantityField = nil
-        next.keepDiscountForPriceEdit(original: false)
+        next.lastPrice = .final
+        if next.discountPending {
+            switch next.discountPendingSide {
+            case nil:
+                next.discountPendingSide = .final
+            case .original:
+                next.discountPending = false
+                next.discountPendingSide = nil
+            default:
+                break
+            }
+        }
         if trimmedEmpty(text) {
             if billType == .expense { next.clearDerivedWhenFinalCleared() }
             else { next.finalTotalText = ""; next.finalEntered = false }
             return next
         }
+        next.keepDiscountForPriceEdit(original: false)
         guard let unit = BillPricing.parseCents(text) else {
             next.finalTotalText = ""
             next.rateText = ""
@@ -765,56 +891,80 @@ nonisolated struct BillPricingDraft: Equatable {
         guard billType == .expense else { return next }
         let qty = next.quantity
         if trimmedEmpty(text) {
+            // 优惠清空视为 0：保留最近输入的一侧，另一侧同步为同值。
             next.discountEntered = false
-            if next.originalEntered {
-                if let original = BillPricing.parseCents(next.originalTotalText), original > 0 {
+            next.discountPending = false
+            next.discountPendingSide = nil
+            next.rateText = ""
+            let original = BillPricing.parseCents(next.originalTotalText).flatMap { $0 > 0 ? $0 : nil }
+            let final = BillPricing.parseCents(next.finalTotalText)
+            if let original, let final {
+                if next.lastPrice == .final {
+                    next.originalTotalText = BillPricing.formatCents(final)
+                    next.originalUnitText = next.exactUnitText(total: final, qty: qty)
+                    next.originalEntered = false
+                    next.originalSideBasis = .total
+                } else {
                     next.finalTotalText = BillPricing.formatCents(original)
                     next.unitPriceText = next.exactUnitText(total: original, qty: qty)
-                    next.rateText = ""
                     next.finalEntered = false
                     next.paidSideBasis = .total
                 }
-            } else if next.finalEntered {
-                next.originalTotalText = ""
-                next.originalUnitText = ""
-                next.rateText = ""
+            } else if let original {
+                next.finalTotalText = BillPricing.formatCents(original)
+                next.unitPriceText = next.exactUnitText(total: original, qty: qty)
+                next.finalEntered = false
+                next.paidSideBasis = .total
+            } else if let final {
+                next.originalTotalText = BillPricing.formatCents(final)
+                next.originalUnitText = next.exactUnitText(total: final, qty: qty)
                 next.originalEntered = false
                 next.originalSideBasis = .total
-            } else {
-                next.rateText = ""
             }
             return next
         }
+        let noPrices = trimmedEmpty(next.originalTotalText) && trimmedEmpty(next.finalTotalText)
         next.discountEntered = true
+        next.discountPending = noPrices
+        next.discountPendingSide = nil
         guard let discount = BillPricing.parseCents(text) else { return next }
-        if next.originalEntered {
-            if let original = BillPricing.parseCents(next.originalTotalText), original > 0, discount <= original {
-                let final = original - discount
-                next.finalTotalText = BillPricing.formatCents(final)
-                next.unitPriceText = next.exactUnitText(total: final, qty: qty)
-                next.rateText = BillPricing.rateInput(original: original, final: final)
+        let original = BillPricing.parseCents(next.originalTotalText).flatMap { $0 > 0 ? $0 : nil }
+        let final = BillPricing.parseCents(next.finalTotalText)
+        let anchorOriginal: Bool
+        if next.lastPrice == .final && final != nil {
+            anchorOriginal = false
+        } else if original != nil {
+            anchorOriginal = true
+        } else {
+            anchorOriginal = false
+        }
+        if anchorOriginal, let original {
+            if discount <= original {
+                let newFinal = original - discount
+                next.finalTotalText = BillPricing.formatCents(newFinal)
+                next.unitPriceText = next.exactUnitText(total: newFinal, qty: qty)
+                next.rateText = BillPricing.rateInput(original: original, final: newFinal)
                 next.finalEntered = false
                 next.paidSideBasis = .total
             } else {
                 next.rateText = ""
-                next.error = BillPricing.parseCents(next.originalTotalText) != nil ? .amountOutOfRange : nil
+                next.error = .amountOutOfRange
             }
-        } else if next.finalEntered {
-            guard let final = BillPricing.parseCents(next.finalTotalText) else { return next }
-            guard let original = BillPricing.sum(final, discount) else {
+        } else if let final {
+            guard let newOriginal = BillPricing.sum(final, discount) else {
                 next.error = .amountOverflow
                 return next
             }
-            if original <= 0 {
+            if newOriginal <= 0 {
                 next.originalTotalText = ""
                 next.originalUnitText = ""
                 next.rateText = ""
                 next.originalEntered = false
                 next.originalSideBasis = .total
             } else {
-                next.originalTotalText = BillPricing.formatCents(original)
-                next.originalUnitText = next.exactUnitText(total: original, qty: qty)
-                next.rateText = BillPricing.rateInput(original: original, final: final)
+                next.originalTotalText = BillPricing.formatCents(newOriginal)
+                next.originalUnitText = next.exactUnitText(total: newOriginal, qty: qty)
+                next.rateText = BillPricing.rateInput(original: newOriginal, final: final)
                 next.originalEntered = false
                 next.originalSideBasis = .total
             }
@@ -841,6 +991,8 @@ nonisolated struct BillPricingDraft: Equatable {
             next.discountEntered = discount > 0
             next.finalEntered = false
             next.paidSideBasis = .total
+            next.discountPending = false
+            next.discountPendingSide = nil
             return next
         }
         if next.finalEntered {
@@ -860,6 +1012,8 @@ nonisolated struct BillPricingDraft: Equatable {
             next.originalEntered = false
             next.discountEntered = false
             next.originalSideBasis = .total
+            next.discountPending = false
+            next.discountPendingSide = nil
         }
         return next
     }
@@ -1008,9 +1162,8 @@ nonisolated struct BillPricingDraft: Equatable {
                     next.error = final != nil ? .amountOutOfRange : nil
                 }
             } else {
-                next.finalTotalText = BillPricing.formatCents(original)
                 next.discountText = ""
-                next.unitPriceText = next.exactUnitText(total: original, qty: qty)
+                next.unitPriceText = ""
                 next.rateText = ""
                 next.finalEntered = false
                 next.discountEntered = false
@@ -1045,6 +1198,9 @@ nonisolated struct BillPricingDraft: Equatable {
             paidSideBasis: .total,
             quantityDerived: false,
             error: nil,
+            lastPrice: type == .expense && !totalText.isEmpty ? .original : nil,
+            discountPending: false,
+            discountPendingSide: nil,
             source: nil,
             isDuplicate: isDuplicate
         )

@@ -177,6 +177,74 @@ func (storage *postgresStore) syncStateLocked(accountID string) (domain.DatasetS
 	return domain.DatasetState{Generation: state.Generation, MinCursor: state.MinCursor, Head: state.Head}, err
 }
 
+func (storage *postgresStore) SyncStatus(accountID, generation string, cursor int64) (domain.SyncStatus, error) {
+	storage.mu.Lock()
+	defer storage.mu.Unlock()
+	tx, err := storage.beginAccount(accountID)
+	if err != nil {
+		return domain.SyncStatus{}, err
+	}
+	defer tx.Rollback()
+	syncState, err := sqlgen.New(tx.Tx).GetSyncState(storage.ctx, accountID)
+	if err != nil {
+		return domain.SyncStatus{}, err
+	}
+	stateGeneration, head := syncState.Generation, syncState.Head
+	if generation != "" && generation != stateGeneration {
+		return domain.SyncStatus{}, domain.ErrResetRequired
+	}
+	if cursor < 0 || cursor > head {
+		return domain.SyncStatus{}, domain.ErrResetRequired
+	}
+	status := domain.SyncStatus{Generation: stateGeneration, Head: head, Cursor: cursor}
+	rows, err := tx.Query(
+		`SELECT COUNT(*) FROM (SELECT DISTINCT table_name, id FROM change_log
+		 WHERE account_id = ? AND version > ? AND version <= ?) AS pending`,
+		accountID, cursor, head,
+	)
+	if err != nil {
+		return domain.SyncStatus{}, err
+	}
+	if rows.Next() {
+		if err := rows.Scan(&status.PendingRecords); err != nil {
+			rows.Close()
+			return domain.SyncStatus{}, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.SyncStatus{}, err
+	}
+	rows.Close()
+	var accepted sql.NullInt64
+	change := domain.LastChange{Client: "unknown"}
+	err = tx.QueryRow(
+		`SELECT accepted_at_ms,
+		        COALESCE(NULLIF(submission->>'deviceId', ''), NULLIF(original_source->>'deviceId', ''), ''),
+		        COALESCE(NULLIF(submission->>'deviceName', ''), NULLIF(original_source->>'deviceName', ''), ''),
+		        COALESCE(NULLIF(submission->>'client', ''), NULLIF(original_source->>'client', ''), 'unknown')
+		 FROM change_events WHERE account_id = ? AND generation = ? AND version <= ?
+		 ORDER BY version DESC LIMIT 1`,
+		accountID, stateGeneration, head,
+	).Scan(&accepted, &change.DeviceID, &change.DeviceName, &change.Client)
+	if err != nil && err != sql.ErrNoRows {
+		return domain.SyncStatus{}, err
+	}
+	if err == nil {
+		if accepted.Valid {
+			change.AcceptedAtMs = accepted.Int64
+		}
+		if change.DeviceName == "" && change.DeviceID != "" {
+			var name string
+			if nameErr := tx.QueryRow("SELECT name FROM devices WHERE id = ? AND account_id = ?", change.DeviceID, accountID).Scan(&name); nameErr == nil {
+				change.DeviceName = name
+			}
+		}
+		status.LastChange = &change
+	}
+	return status, nil
+}
+
 func (storage *postgresStore) Bootstrap(accountID string, request domain.BootstrapRequest) (domain.BootstrapPage, error) {
 	storage.mu.Lock()
 	defer storage.mu.Unlock()

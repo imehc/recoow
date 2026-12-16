@@ -89,7 +89,7 @@ import java.io.File
                     RecordFormDateTime(stringResource(R.string.date), draft.occurredAt, { viewModel.update(draft.copy(occurredAt = it)) }, enabled)
                     if (draft.isGroupBuy) {
                         RecordFormDivider()
-                        RecordFormDateTime(stringResource(R.string.valid_until), draft.validUntil ?: 0L,
+                        RecordFormDateTime(stringResource(R.string.valid_until), draft.validUntil,
                             { viewModel.update(draft.copy(validUntil = it)) }, enabled)
                         validUntilError?.let { message -> RecordFormDivider(); RecordFormHint(message) }
                     }
@@ -147,6 +147,9 @@ import java.io.File
                         RecordFormText(stringResource(if (expandedUnits) R.string.final_total else R.string.final_amount),
                             draft.amounts.final,
                             { viewModel.update(draft.editFinalTotal(it)) }, enabled = enabled,
+                            placeholder = draft.implicitFinalPlaceholder?.let {
+                                stringResource(R.string.same_as_original_placeholder, money(it, locale))
+                            },
                             keyboard = KeyboardType.Decimal, tag = "bill_final_total")
                     } else {
                         if (expandedUnits) {

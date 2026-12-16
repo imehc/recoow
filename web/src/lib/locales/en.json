@@ -255,6 +255,7 @@
   "bill_deduction": "Deduction",
   "bill_deduction_total": "Total deduction",
   "bill_same_as_paid": "Same as paid ¥{amount}",
+  "bill_same_as_original": "Same as original ¥{amount}",
   "bill_approx_unit": "~¥{amount}/unit",
   "bill_quantity_reverse_hint": "Enter unit price to calculate",
   "bill_quantity_invalid": "Enter a whole number greater than 0.",

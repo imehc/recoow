@@ -8,6 +8,7 @@
   import { preferences, t } from '#lib/preferences.svelte.js';
   import {
     billApproxUnit,
+    billImplicitFinalPlaceholder,
     billImplicitOriginalPlaceholder,
     billPricingError,
     billRateInvalid,
@@ -139,6 +140,10 @@
     if (name === 'original_amount_cents') {
       const same = billImplicitOriginalPlaceholder(draft);
       return same ? t('bill_same_as_paid', { amount: same }) : undefined;
+    }
+    if (name === 'final_amount_cents') {
+      const same = billImplicitFinalPlaceholder(draft);
+      return same ? t('bill_same_as_original', { amount: same }) : undefined;
     }
     if (name === 'original_unit_price_cents') {
       const approx = billApproxUnit(draft, type === 'expense' ? 'original' : 'paid');

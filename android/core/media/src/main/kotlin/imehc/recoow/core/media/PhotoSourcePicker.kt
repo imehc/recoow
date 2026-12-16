@@ -2,6 +2,7 @@ package imehc.recoow.core.media
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,8 +15,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -147,20 +152,57 @@ fun PhotoSourcePicker(processor: ImageProcessor, repository: MediaRepository, pr
 @Composable
 fun AssetPicker(repository: MediaRepository, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val assets by repository.assets.collectAsStateWithLifecycle(emptyList())
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val closeSearch: () -> Unit = { searching = false; query = ""; focus.clearFocus(); keyboard?.hide() }
+    val title = stringResource(R.string.media_library)
+    val untitled = stringResource(R.string.untitled)
+    val keyword = query.trim()
+    // 仅按显示名称过滤，保留原有素材顺序；未命名素材使用与卡片一致的显示名参与匹配。
+    val filtered = remember(assets, keyword, untitled) {
+        if (keyword.isEmpty()) assets
+        else assets.filter { asset ->
+            (asset.title?.takeIf { it.isNotBlank() } ?: untitled).contains(keyword, ignoreCase = true)
+        }
+    }
+    BackHandler(searching, closeSearch)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background, topBar = {
-            RecoowCompactTopBar(title = stringResource(R.string.media_library), navigationIcon = {
-                IconButton(onClick = onDismiss) { Icon(painterResource(CommonR.drawable.ic_record_back), stringResource(R.string.back)) }
+            RecoowCompactTopBar(title, navigationIcon = {
+                IconButton(onClick = if (searching) closeSearch else onDismiss) {
+                    Icon(painterResource(CommonR.drawable.ic_record_back), stringResource(R.string.back))
+                }
+            }, action = {
+                RecoowSearchToggle(searching, {
+                    if (searching) closeSearch() else searching = true
+                }, tag = "asset_search_toggle")
+            }, titleContent = {
+                RecordSearchTitle(title, searching, query, { query = it }, tag = "asset_search_field")
             })
         }) { padding ->
-            if (assets.isEmpty()) RecoowEmptyState(stringResource(R.string.empty_library), Modifier.padding(padding))
-            LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(assets, key = { it.id }) { asset ->
-                    Card(Modifier.clickable { onPick(asset.id) }, shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        MediaImage(MediaLocator(asset.id), repository, Modifier.fillMaxWidth().aspectRatio(1f))
-                        Text(asset.title ?: stringResource(R.string.untitled), Modifier.padding(8.dp), maxLines = 2)
+            when {
+                assets.isEmpty() -> RecoowEmptyState(stringResource(R.string.empty_library), Modifier.padding(padding))
+                filtered.isEmpty() -> RecoowEmptyState(stringResource(CommonR.string.record_no_matches),
+                    Modifier.padding(padding), description = stringResource(CommonR.string.record_no_matches_hint),
+                    actionLabel = stringResource(CommonR.string.record_clear_filters), onAction = closeSearch)
+                else -> BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                    // 窄屏与手机竖屏 3 列，横屏、平板或展开态等宽窗口 4 列。
+                    val columns = if (maxWidth >= 600.dp) 4 else 3
+                    LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().testTag("asset_picker_grid"),
+                        contentPadding = PaddingValues(RecoowLayout.pagePadding),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(RecoowLayout.compactSectionGap)) {
+                        items(filtered, key = { it.id }) { asset ->
+                            Card(Modifier.testTag("asset_option_${asset.id}").clickable { onPick(asset.id) },
+                                shape = MaterialTheme.shapes.medium,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                MediaImage(MediaLocator(asset.id), repository, Modifier.fillMaxWidth().aspectRatio(1f))
+                                Text(asset.title?.takeIf { it.isNotBlank() } ?: untitled, Modifier.padding(8.dp),
+                                    style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }

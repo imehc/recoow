@@ -255,6 +255,7 @@
   "bill_deduction": "扣减",
   "bill_deduction_total": "扣减合计",
   "bill_same_as_paid": "默认同实付 ¥{amount}",
+  "bill_same_as_original": "默认同原价 ¥{amount}",
   "bill_approx_unit": "约 ¥{amount}/件",
   "bill_quantity_reverse_hint": "填单价可由总价反算",
   "bill_quantity_invalid": "请输入大于 0 的整数数量。",

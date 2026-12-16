@@ -188,7 +188,11 @@ test('creates all four core records with exact amounts and mobile tag objects', 
       .fill('合成新增 ' + table);
     if (table === 'bills') {
       await page.getByLabel(/^原价/).fill('90071992547409.93');
-      await expect(page.getByLabel(/^实付/)).toHaveValue('90071992547409.93');
+      await expect(page.getByLabel(/^实付/)).toHaveValue('');
+      await expect(page.getByLabel(/^实付/)).toHaveAttribute(
+        'placeholder',
+        /默认同原价.*90071992547409\.93/,
+      );
     }
     if (table === 'stored_items') await page.getByLabel('位置', { exact: false }).fill('书架');
     if (table === 'diary_entries') {

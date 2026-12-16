@@ -37,6 +37,26 @@ class BillRulesTest {
         assertEquals(0L, state.edit(AmountField.FINAL, "0", BillType.EXPENSE).values(BillType.EXPENSE)!!.final)
         assertNull(state.edit(AmountField.FINAL, "0", BillType.INCOME).values(BillType.INCOME))
     }
+    @Test fun groupBuyExpiryDefaultsToSevenLocalDaysFromSelectionAndKeepsManualChanges() {
+        val zone = ZoneId.of("America/New_York")
+        val backdated = BillDraft(title = "Lunch", occurredAt = 0L).editFinalTotal("10")
+        assertNull(backdated.withDefaultGroupBuyExpiry(now, zone).validUntil)
+        val groupBuy = backdated.copy(category = "groupBuy").withDefaultGroupBuyExpiry(now, zone)
+        // 跨越夏令时结束日，七天后仍为当地凌晨四点。
+        assertEquals(Instant.parse("2026-11-06T09:00:00Z").toEpochMilli(), groupBuy.validUntil)
+        assertTrue(groupBuy.valid)
+        val changed = groupBuy.copy(validUntil = now + 1234).copy(category = "dining")
+            .withDefaultGroupBuyExpiry(now, zone).copy(category = "groupBuy").withDefaultGroupBuyExpiry(now, zone)
+        assertEquals(now + 1234, changed.validUntil)
+    }
+    @Test fun groupBuyExpiryOnlyAppliesToExpensesAndPreservesExistingDates() {
+        val stored = BillDraft(type = BillType.STORED_VALUE_USE, category = "groupBuy")
+        assertNull(stored.withDefaultGroupBuyExpiry().validUntil)
+        val expense = stored.withType(BillType.EXPENSE).withDefaultGroupBuyExpiry(now, ZoneId.of("Asia/Shanghai"))
+        assertEquals(Instant.parse("2026-11-06T08:00:00Z").toEpochMilli(), expense.validUntil)
+        val existing = BillDraft.from(bill(category = "groupBuy").copy(validUntil = now - 1))
+        assertSame(existing, existing.withDefaultGroupBuyExpiry())
+    }
     @Test fun expiryIsDerivedAtTheExactBoundaryAndDoesNotChangeRawAmounts() {
         val active = bill(category = "groupBuy", account = "card").copy(validUntil = now)
         assertFalse(active.expired(now)); assertTrue(active.expired(now + 1))

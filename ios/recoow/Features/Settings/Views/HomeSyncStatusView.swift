@@ -85,6 +85,11 @@ struct HomeSyncDetailsView: View {
     private func text(_ key: String) -> String { AppLocalization.string(key, language: container.appPreferences.language) }
 
     var body: some View {
+        let serverStatus = container.syncServerStatus.status
+        let conflicts = summary?.conflicts ?? 0
+        let localUnsynced = (summary?.pending ?? 0) > 0 || (summary?.media ?? 0) > 0 ||
+            (summary?.waiting ?? 0) > 0 || (summary?.notifications ?? 0) > 0
+        let serverUnsynced = (serverStatus?.pendingRecords ?? 0) > 0
         NavigationStack {
             List {
                 Section {
@@ -101,10 +106,19 @@ struct HomeSyncDetailsView: View {
                     .padding(.vertical, AppDesign.metadataItemSpacing)
                 }
                 Section {
-                    if let summary {
-                        LabeledContent(text("待同步记录"), value: summary.pending.formatted())
-                        LabeledContent(text("待同步附件"), value: summary.media.formatted())
-                        if summary.waiting > 0 { LabeledContent(text("等待关联数据"), value: summary.waiting.formatted()) }
+                    if localUnsynced || serverUnsynced {
+                        if let summary {
+                            LabeledContent(text("本机待上传"), value: summary.pending.formatted())
+                            if summary.media > 0 { LabeledContent(text("待同步附件"), value: summary.media.formatted()) }
+                            if summary.waiting > 0 { LabeledContent(text("等待关联数据"), value: summary.waiting.formatted()) }
+                        }
+                        if let serverStatus {
+                            LabeledContent(text("服务端待拉取"), value: serverStatus.pendingRecords.formatted())
+                        }
+                    } else if let summary, summary.isCaughtUp, conflicts == 0,
+                              configuration.enabled, (serverStatus?.pendingRecords ?? 0) == 0 {
+                        LabeledContent(text("同步状态"), value: text("已是最新"))
+                        LabeledContent(text("最近更新"), value: lastChangeText(serverStatus?.lastChange))
                     }
                     if let date = configuration.lastSyncedAt {
                         LabeledContent(text("上次同步"), value: date.formatted(date: .abbreviated, time: .shortened))
@@ -132,6 +146,19 @@ struct HomeSyncDetailsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(text("完成")) { onClose() } } }
         }
         .presentationDetents([.medium, .large])
+        .task { await container.syncEngine.refreshServerStatus() }
+    }
+
+    private func lastChangeText(_ change: SyncServerLastChange?) -> String {
+        guard let change else { return text("暂无更新记录") }
+        let currentID = container.cloudSyncConfig.deviceID ?? ""
+        let device: String
+        if !change.deviceID.isEmpty, change.deviceID == currentID { device = text("本机") }
+        else if !change.deviceName.isEmpty { device = change.deviceName }
+        else { device = text("其他设备") }
+        guard change.acceptedAtMs > 0 else { return device }
+        let date = Date(timeIntervalSince1970: Double(change.acceptedAtMs) / 1000)
+        return device + " · " + date.formatted(date: .abbreviated, time: .shortened)
     }
 }
 

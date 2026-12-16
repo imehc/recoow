@@ -5,4 +5,12 @@
     <string name="home_sync_disabled">Sync off</string>
     <string name="home_sync_paused">Sync paused</string>
     <string name="home_sync_retry">Waiting to retry</string>
+    <string name="home_sync_local_pending">On this device</string>
+    <string name="home_sync_server_pending">On server</string>
+    <string name="home_sync_up_to_date">Up to date</string>
+    <string name="home_sync_last_change">Last updated</string>
+    <string name="home_sync_this_device">This device</string>
+    <string name="home_sync_other_device">Another device</string>
+    <string name="home_sync_no_changes">No updates yet</string>
+    <string name="home_sync_device_at">%1$s · %2$s</string>
 </resources>

@@ -11,12 +11,15 @@ data class RecordConflict(val table: String, val id: String, val localSnapshot: 
     val values: List<ConflictValue> = emptyList(), val localDeleted: Boolean = false, val remoteDeleted: Boolean = false)
 enum class SyncStage { IDLE, PREPARING, UPLOADING, DOWNLOADING, APPLYING }
 data class SyncDevice(val id: String, val name: String, val owner: Boolean, val lastSeenAt: String)
+data class SyncLastChange(val deviceId: String, val deviceName: String, val client: String, val acceptedAtMs: Long)
 data class SyncState(val loaded: Boolean = false, val connection: SyncConnection? = null, val running: Boolean = false,
     val pending: Int = 0, val conflicts: List<RecordConflict> = emptyList(), val waitingRows: Int = 0,
     val pendingMedia: Int = 0, val notificationJobs: Int = 0, val problem: SyncProblem? = null,
     val recoveryKey: String? = null, val pairingCode: String? = null,
     val enabled: Boolean = false, val lastSuccessAt: Long? = null, val stage: SyncStage = SyncStage.IDLE,
-    val devices: List<SyncDevice> = emptyList(), val reconnectEndpoint: String? = null)
+    val devices: List<SyncDevice> = emptyList(), val reconnectEndpoint: String? = null,
+    /** 服务端在 receivedCursor 之后尚未同步到本端的记录数；未读取到或旧服务端时为 null。 */
+    val serverPending: Int? = null, val lastChange: SyncLastChange? = null)
 
 interface SyncRepository {
     /** 本地数据集原子操作期间，禁止网络写入。 */
@@ -32,6 +35,10 @@ interface SyncRepository {
     suspend fun confirmCloudReset()
     suspend fun disconnect()
     suspend fun sync(manual: Boolean = true): Boolean
+    /** 网络恢复或回到前台时清除退避，立即允许同步。 */
+    suspend fun resetRetry() {}
+    /** 当前同步目标建议的退避等待时间（毫秒）。 */
+    suspend fun nextRetryDelayMillis(): Long = 0
     suspend fun resolve(table: String, id: String, remoteVersion: Long, keepLocal: Boolean)
     suspend fun acknowledgeRecoveryKey()
     suspend fun generatePairingCode()

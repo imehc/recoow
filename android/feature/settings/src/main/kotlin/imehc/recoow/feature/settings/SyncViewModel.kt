@@ -23,7 +23,8 @@ class SyncViewModel @Inject constructor(private val repository: SyncRepository) 
     fun setEnabled(value: Boolean) = action { repository.setEnabled(value) }
     fun refreshDevices() = action { repository.refreshDevices() }
     fun revokeDevice(id: String) = action { repository.revokeDevice(id) }
-    fun synchronize() = action { repository.sync() }
+    fun refresh() = action { repository.refresh() }
+    fun synchronize() = action { repository.sync(); repository.refresh() }
     fun disconnect() = action { repository.disconnect() }
     fun confirmReset() = action { repository.confirmCloudReset(); if (repository.state.value.problem == null) repository.sync() }
     fun acknowledgeRecoveryKey() = action { repository.acknowledgeRecoveryKey() }

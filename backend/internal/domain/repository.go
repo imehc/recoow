@@ -43,6 +43,7 @@ type Store interface {
 	Pull(accountID string, cursor int64, limit int) ([]Change, int64, error)
 	Rows(accountID, table string) ([]Row, error) // 某张表的存活行（后台浏览/导出用）
 	SyncState(accountID string) (DatasetState, error)
+	SyncStatus(accountID, generation string, cursor int64) (SyncStatus, error)
 	Bootstrap(accountID string, request BootstrapRequest) (BootstrapPage, error)
 	SnapshotRevisions(accountID string, request SnapshotQuery) ([]Change, error)
 	ClearDataset(accountID, expectedGeneration string) (DatasetState, error)

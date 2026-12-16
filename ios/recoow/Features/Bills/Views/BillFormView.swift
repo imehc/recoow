@@ -125,7 +125,7 @@ struct BillFormView: View {
                         }
                     }
                     LabeledContent(pricing.showUnitFields ? "实付合计" : "实付") {
-                        TextField(pricing.showUnitFields ? "请输入实付合计" : "请输入实付金额", text: pricingBinding(\.finalTotalText, edit: { $0.editingFinalTotal($1) }))
+                        TextField(finalTotalPlaceholder, text: pricingBinding(\.finalTotalText, edit: { $0.editingFinalTotal($1) }))
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: "finalTotal")
@@ -439,6 +439,13 @@ struct BillFormView: View {
             return AppLocalization.format("约 %@/件", AppFormatters.money(cents: approx))
         }
         return AppLocalization.string("请输入原单价")
+    }
+
+    private var finalTotalPlaceholder: String {
+        if let cents = pricing.implicitFinalPlaceholderCents {
+            return AppLocalization.format("默认同原价 %@", AppFormatters.money(cents: cents))
+        }
+        return AppLocalization.string(pricing.showUnitFields ? "请输入实付合计" : "请输入实付金额")
     }
 
     private var unitPricePlaceholder: String {

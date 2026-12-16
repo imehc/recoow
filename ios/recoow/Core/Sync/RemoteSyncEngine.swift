@@ -10,6 +10,7 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
     private let config: RecoowSyncConfig
     private let api: RecoowAPIClient
     private let progress: SyncProgressStore
+    private let serverStatus: SyncServerStatusStore?
     private let monitor: NWPathMonitor?
     private let gate = RunGate()
     private let compatibilityGate = RunGate()
@@ -77,13 +78,15 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
     }
 
     init(database: AppDatabase, config: RecoowSyncConfig, api: RecoowAPIClient,
-         scheduler: any AppNotificationScheduling, progress: SyncProgressStore, monitor: NWPathMonitor? = NWPathMonitor()) {
+         scheduler: any AppNotificationScheduling, progress: SyncProgressStore,
+         serverStatus: SyncServerStatusStore? = nil, monitor: NWPathMonitor? = NWPathMonitor()) {
         repository = FullSyncRepository(database: database)
         media = SyncMediaTransfer(database: database)
         notifications = SyncNotificationDelivery(database: database, scheduler: scheduler)
         self.config = config
         self.api = api
         self.progress = progress
+        self.serverStatus = serverStatus
         self.monitor = monitor
         monitor?.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied, let self else { return }
@@ -115,6 +118,31 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
         await compatibilityGate.start { [weak self] in
             await self?.recheckCompatibility()
             return nil
+        }
+    }
+
+    func refreshServerStatus() async {
+        guard config.isConfigured, config.isSyncEnabled, let scope = config.activeScope else { return }
+        let connectionID = config.connectionID
+        let deviceToken = config.deviceToken
+        let accessToken = repository.database.syncAccessToken
+        let client = api.frozenSession()
+        do {
+            guard let target = try? repository.target(scope: scope) else { return }
+            let value = try await client.syncStatus(generation: target.generation, cursor: target.receivedCursor)
+            guard config.isConfigured, config.isSyncEnabled, config.connectionID == connectionID,
+                  config.deviceToken == deviceToken, repository.database.syncAccessToken == accessToken,
+                  config.activeScope == scope else { return }
+            serverStatus?.update(SyncServerStatus(
+                generation: value.generation, head: value.head, cursor: value.cursor,
+                pendingRecords: value.pendingRecords,
+                lastChange: value.lastChange.map {
+                    SyncServerLastChange(deviceID: $0.deviceID, deviceName: $0.deviceName,
+                                         client: $0.client, acceptedAtMs: $0.acceptedAtMs)
+                }
+            ))
+        } catch {
+            // 旧版服务端、离线或状态改变时保留上次展示，不影响同步流程。
         }
     }
 
@@ -248,6 +276,7 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
                 summary, confirmed, received, downloaded, unresolved, notificationMessage
             )
             AppLogger.sync.info("全量同步完成，确认 \(confirmed, privacy: .public) 条，冲突 \(conflicts, privacy: .public) 条")
+            await refreshServerStatus()
             progress.finish(success: true)
             return notificationMessage.isEmpty ? nil : 30
         } catch {

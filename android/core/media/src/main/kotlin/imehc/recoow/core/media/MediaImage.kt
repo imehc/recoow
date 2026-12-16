@@ -41,21 +41,25 @@ fun MediaImage(locator: MediaLocator, repository: MediaRepository, modifier: Mod
     description: String? = null, fullSize: Boolean = false, contentScale: ContentScale = ContentScale.Crop,
     fallback: (@Composable () -> Unit)? = null) {
     val flow = remember(repository, locator) { repository.observeContent(locator).catch { emit(ResolvedMedia(MediaAvailability.DAMAGED)) } }
-    val media by flow.collectAsStateWithLifecycle(ResolvedMedia(MediaAvailability.PENDING))
+    // 首次读取前保持未解析状态，避免重建卡片时把本地素材短暂显示为「等待图片下载」。
+    val media by flow.collectAsStateWithLifecycle<ResolvedMedia?>(null)
     Box(modifier, contentAlignment = Alignment.Center) {
-        if (media.availability == MediaAvailability.READY && media.file != null) {
+        val current = media
+        if (current == null) {
+            fallback?.invoke()
+        } else if (current.availability == MediaAvailability.READY && current.file != null) {
             val context = LocalContext.current
             val size = if (fullSize) 2048 else 512
-            val request = remember(media.file, media.cacheKey, size) {
-                ImageRequest.Builder(context).data(media.file).size(size)
-                    .memoryCacheKey("${media.cacheKey ?: media.file?.path}:$size").build()
+            val request = remember(current.file, current.cacheKey, size) {
+                ImageRequest.Builder(context).data(current.file).size(size)
+                    .memoryCacheKey("${current.cacheKey ?: current.file?.path}:$size").build()
             }
             var failed by remember(request) { mutableStateOf(false) }
             fallback?.invoke()
-            AsyncImage(request, description ?: media.title, Modifier.fillMaxSize(), contentScale = contentScale,
+            AsyncImage(request, description ?: current.title, Modifier.fillMaxSize(), contentScale = contentScale,
                 onError = { failed = true }, onSuccess = { failed = false })
             if (failed && fallback == null) Text(stringResource(R.string.damaged), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
-        } else if (fallback != null) fallback() else Text(stringResource(when (media.availability) {
+        } else if (fallback != null) fallback() else Text(stringResource(when (current.availability) {
             MediaAvailability.DAMAGED -> R.string.damaged
             MediaAvailability.MISSING -> R.string.missing
             else -> R.string.pending

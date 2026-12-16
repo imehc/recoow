@@ -61,9 +61,9 @@ class BillsViewModel @Inject constructor(private val repository: BillsRepository
     fun openAccounts() { saved["accountsOpen"] = true }
     fun closeAccounts() { saved["accountsOpen"] = false }
     fun edit(bill: BillRecord? = null, duplicate: Boolean = false) {
-        saved["billDraft"] = bill?.let { BillDraft.from(it, duplicate) } ?: BillDraft()
+        update(bill?.let { BillDraft.from(it, duplicate) } ?: BillDraft())
     }
-    fun update(value: BillDraft) { if (!mutable.value.busy) saved["billDraft"] = value }
+    fun update(value: BillDraft) { if (!mutable.value.busy) saved["billDraft"] = value.withDefaultGroupBuyExpiry() }
     fun cancelDraft() { if (!mutable.value.busy) saved["billDraft"] = null }
     fun save() = action {
         val value = requireNotNull(draft.value)

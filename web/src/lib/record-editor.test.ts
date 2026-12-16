@@ -255,7 +255,9 @@ describe('bill quantity pricing', () => {
     edit('quantity', '4');
     expect(draft.final_amount_cents.text).toBe('69.00');
     edit('original_unit_price_cents', '30');
-    expect(draft.final_amount_cents.text).toBe('109.00');
+    // 优惠优先级最低：改原单价只保留实付，优惠随差额重算。
+    expect(draft.final_amount_cents.text).toBe('69.00');
+    expect(draft.discount_amount_cents.text).toBe('51.00');
 
     // 按折后单价输入并改数量缩放，落库 unitPrice。
     draft = createDraft('bills', original);
@@ -377,6 +379,88 @@ describe('bill quantity pricing', () => {
     expect(draft.quantity.text).toBe('3');
     expect(draft.final_amount_cents.text).toBe('54.00');
   });
+  it('keeps discount lowest priority with recency and placeholders instead of mirroring prices', () => {
+    const original = newSnapshot('bills', 'bill', 1000);
+    const initial = createDraft('bills', original);
+    let state = createDraft('bills', original);
+    const reset = () => {
+      state = createDraft('bills', original);
+      state.title.text = 'Edited';
+    };
+    const edit = (key: string, value: string) => {
+      state = { ...state, [key]: { text: value, mode: 'value' } };
+      state = calculateBillPricingDraft(state, key);
+      return state;
+    };
+    reset();
+
+    // 只填原价时实付保持空占位，不自动镜像；再填实付自动算优惠。
+    let draft = edit('original_amount_cents', '100');
+    expect(draft.final_amount_cents.text).toBe('');
+    expect(draft.discount_amount_cents.text).toBe('');
+    const originalOnlySaved = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(originalOnlySaved.original_amount_cents)).toBe('10000');
+    expect(String(originalOnlySaved.discount_amount_cents)).toBe('0');
+    expect(String(originalOnlySaved.final_amount_cents)).toBe('10000');
+    draft = edit('final_amount_cents', '80');
+    expect(draft.discount_amount_cents.text).toBe('20.00');
+
+    // 优惠优先级最低：改优惠时保留最近输入的一侧，重算更久未输入的一侧。
+    edit('final_amount_cents', '70');
+    draft = edit('discount_amount_cents', '10');
+    expect(draft.final_amount_cents.text).toBe('70');
+    expect(draft.original_amount_cents.text).toBe('80.00');
+    edit('original_amount_cents', '90');
+    draft = edit('discount_amount_cents', '10');
+    expect(draft.original_amount_cents.text).toBe('90');
+    expect(draft.final_amount_cents.text).toBe('80.00');
+
+    // 先填实付再改优惠：反算原价；先填原价再改优惠：反算实付。
+    reset();
+    edit('final_amount_cents', '80');
+    draft = edit('discount_amount_cents', '10');
+    expect(draft.original_amount_cents.text).toBe('90.00');
+    reset();
+    edit('original_amount_cents', '100');
+    draft = edit('discount_amount_cents', '10');
+    expect(draft.final_amount_cents.text).toBe('90.00');
+
+    // 清空优惠视为 0，保留最近输入的一侧并同步另一侧。
+    edit('final_amount_cents', '80');
+    edit('original_amount_cents', '100');
+    draft = edit('discount_amount_cents', '');
+    expect(draft.original_amount_cents.text).toBe('100');
+    expect(draft.final_amount_cents.text).toBe('100.00');
+
+    // 清空原价/实付保留另一侧并清空优惠；只填原价时实付默认同原价保存。
+    reset();
+    edit('original_amount_cents', '100');
+    edit('final_amount_cents', '80');
+    draft = edit('final_amount_cents', '');
+    expect(draft.original_amount_cents.text).toBe('100');
+    expect(draft.discount_amount_cents.text).toBe('');
+    const clearedFinalSaved = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(clearedFinalSaved.original_amount_cents)).toBe('10000');
+    expect(String(clearedFinalSaved.discount_amount_cents)).toBe('0');
+    expect(String(clearedFinalSaved.final_amount_cents)).toBe('10000');
+    edit('final_amount_cents', '60');
+    draft = edit('original_amount_cents', '');
+    expect(draft.final_amount_cents.text).toBe('60');
+    expect(draft.discount_amount_cents.text).toBe('');
+    const clearedOriginalSaved = editedSnapshot('bills', original, draft, initial, true);
+    expect(String(clearedOriginalSaved.original_amount_cents)).toBe('6000');
+    expect(String(clearedOriginalSaved.discount_amount_cents)).toBe('0');
+    expect(String(clearedOriginalSaved.final_amount_cents)).toBe('6000');
+
+    // 两价格都为空时优惠先待定，填任一侧价格后再联动。
+    reset();
+    draft = edit('discount_amount_cents', '15');
+    expect(draft.original_amount_cents.text).toBe('');
+    expect(draft.final_amount_cents.text).toBe('');
+    draft = edit('original_amount_cents', '100');
+    expect(draft.final_amount_cents.text).toBe('85.00');
+  });
+
   it('preserves legacy totals and rejects invalid quantities and multiplication overflow', () => {
     const original = {
       ...newSnapshot('bills', 'bill', 1000),
