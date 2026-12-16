@@ -139,10 +139,11 @@ final class BillQuantityTests: XCTestCase {
         XCTAssertEqual(completed.normalizedAmounts?.final, 3500)
 
         // 2. 已有原价和实付时，改优惠保持原价、退格改原价不劫持数量。
+        // 最近输入的是实付，再改优惠保留实付并重算原价。
         let base = BillPricingDraft().editingOriginalTotal("100").editingFinalTotal("80")
         let editedDisc = base.editingDiscount("15")
-        XCTAssertEqual(editedDisc.originalTotalText, "100")
-        XCTAssertEqual(editedDisc.finalTotalText, "85.00")
+        XCTAssertEqual(editedDisc.originalTotalText, "95.00")
+        XCTAssertEqual(editedDisc.finalTotalText, "80")
         let backspaced = base.editingOriginalTotal("10").editingOriginalTotal("120")
         XCTAssertEqual(backspaced.quantity, 1)
         XCTAssertEqual(backspaced.discountText, "40.00")
@@ -245,6 +246,63 @@ final class BillQuantityTests: XCTestCase {
         XCTAssertNil(zeroToIncome.normalizedAmounts)
     }
 
+    func testDiscountLowestPriorityRecencyPlaceholdersAndQuantityTotals() throws {
+        // 只填原价：实付留空显示占位，不自动镜像；保存默认同原价。
+        let originalOnly = BillPricingDraft().editingOriginalTotal("100")
+        XCTAssertEqual(originalOnly.finalTotalText, "")
+        XCTAssertEqual(originalOnly.implicitFinalPlaceholderCents, 10000)
+        XCTAssertEqual(originalOnly.normalizedAmounts?.original, 10000)
+        XCTAssertEqual(originalOnly.normalizedAmounts?.discount, 0)
+        XCTAssertEqual(originalOnly.normalizedAmounts?.final, 10000)
+
+        // 填原价和实付后自动算优惠。
+        let both = originalOnly.editingFinalTotal("80")
+        XCTAssertEqual(both.discountText, "20.00")
+
+        // 优惠优先级最低：改优惠保留最近输入的一侧，重算更久未输入的一侧。
+        let recentPaid = BillPricingDraft().editingFinalTotal("70").editingDiscount("10")
+        XCTAssertEqual(recentPaid.finalTotalText, "70")
+        XCTAssertEqual(recentPaid.originalTotalText, "80.00")
+        let recentOriginal = BillPricingDraft().editingOriginalTotal("90").editingDiscount("10")
+        XCTAssertEqual(recentOriginal.originalTotalText, "90")
+        XCTAssertEqual(recentOriginal.finalTotalText, "80.00")
+
+        // 清空优惠视为 0，保留最近输入的一侧并同步另一侧。
+        let clearedDiscount = BillPricingDraft().editingFinalTotal("80")
+            .editingOriginalTotal("100").editingDiscount("")
+        XCTAssertEqual(clearedDiscount.originalTotalText, "100")
+        XCTAssertEqual(clearedDiscount.finalTotalText, "100.00")
+
+        // 清空实付/原价：保留另一侧、清空优惠；占位与保存默认同另一侧。
+        let clearedPaid = both.editingFinalTotal("")
+        XCTAssertEqual(clearedPaid.originalTotalText, "100")
+        XCTAssertEqual(clearedPaid.discountText, "")
+        XCTAssertEqual(clearedPaid.normalizedAmounts?.original, 10000)
+        XCTAssertEqual(clearedPaid.normalizedAmounts?.discount, 0)
+        XCTAssertEqual(clearedPaid.normalizedAmounts?.final, 10000)
+        let clearedOriginal = both.editingOriginalTotal("")
+        XCTAssertEqual(clearedOriginal.finalTotalText, "80")
+        XCTAssertEqual(clearedOriginal.discountText, "")
+        XCTAssertEqual(clearedOriginal.normalizedAmounts?.original, 8000)
+        XCTAssertEqual(clearedOriginal.normalizedAmounts?.discount, 0)
+        XCTAssertEqual(clearedOriginal.normalizedAmounts?.final, 8000)
+
+        // 两个价格都为空时优惠先待定，填任一侧价格后再联动。
+        let pending = BillPricingDraft().editingDiscount("15")
+        XCTAssertEqual(pending.originalTotalText, "")
+        XCTAssertEqual(pending.finalTotalText, "")
+        XCTAssertEqual(pending.editingOriginalTotal("100").finalTotalText, "85.00")
+
+        // 一件填好原价和实付后改数量：实付不变，原价和优惠保持不变，仅刷新单价。
+        let quantityChanged = BillPricingDraft().editingOriginalTotal("100")
+            .editingFinalTotal("80").editingQuantity("3")
+        XCTAssertEqual(quantityChanged.originalTotalText, "100")
+        XCTAssertEqual(quantityChanged.finalTotalText, "80")
+        XCTAssertEqual(quantityChanged.discountText, "20.00")
+        XCTAssertEqual(quantityChanged.normalizedAmounts?.original, 10000)
+        XCTAssertEqual(quantityChanged.normalizedAmounts?.final, 8000)
+    }
+
     func testCopyRecalculatesEitherPriceWithFixedDiscount() {
         var bill = BillRecord.makeNew(title: "复制支出", originalAmountCents: 10000, discountAmountCents: 2000,
             finalAmountCents: 8000, billType: .expense, categoryRawValue: "dining", paymentMethod: .cash,
@@ -254,12 +312,33 @@ final class BillQuantityTests: XCTestCase {
         XCTAssertEqual(copy.editingFinalTotal("90").originalTotalText, "110.00")
         XCTAssertEqual(copy.editingFinalTotal("0").normalizedAmounts?.original, 2000)
 
-        let changedOriginal = copy.editingOriginalTotal("").editingOriginalTotal("120")
-        XCTAssertEqual(changedOriginal.finalTotalText, "100.00")
-        let changedPaid = changedOriginal.editingFinalTotal("").editingFinalTotal("130")
-        XCTAssertEqual(changedPaid.originalTotalText, "150.00")
-        XCTAssertEqual(changedPaid.normalizedAmounts?.discount, 2000)
-        XCTAssertEqual(changedPaid.editingDiscount("10").editingOriginalTotal("180").normalizedAmounts?.final, 17000)
+        // 清空实付后原价保留、优惠清空；再填实付按普通规则重算优惠，不再改原价。
+        let clearedFinal = copy.editingFinalTotal("")
+        XCTAssertEqual(clearedFinal.originalTotalText, "100.00")
+        XCTAssertEqual(clearedFinal.finalTotalText, "")
+        XCTAssertEqual(clearedFinal.discountText, "")
+        XCTAssertEqual(clearedFinal.normalizedAmounts?.original, 10000)
+        XCTAssertEqual(clearedFinal.normalizedAmounts?.discount, 0)
+        XCTAssertEqual(clearedFinal.normalizedAmounts?.final, 10000)
+        let refilledFinal = clearedFinal.editingFinalTotal("90")
+        XCTAssertEqual(refilledFinal.originalTotalText, "100.00")
+        XCTAssertEqual(refilledFinal.discountText, "10.00")
+        XCTAssertEqual(refilledFinal.normalizedAmounts?.discount, 1000)
+        XCTAssertEqual(refilledFinal.normalizedAmounts?.final, 9000)
+
+        // 清空原价后实付保留、优惠清空；再填原价按普通规则重算优惠。
+        let clearedOriginal = copy.editingOriginalTotal("")
+        XCTAssertEqual(clearedOriginal.finalTotalText, "80.00")
+        XCTAssertEqual(clearedOriginal.originalTotalText, "")
+        XCTAssertEqual(clearedOriginal.discountText, "")
+        let refilledOriginal = clearedOriginal.editingOriginalTotal("95")
+        XCTAssertEqual(refilledOriginal.finalTotalText, "80.00")
+        XCTAssertEqual(refilledOriginal.discountText, "15.00")
+        XCTAssertEqual(refilledOriginal.normalizedAmounts?.original, 9500)
+        XCTAssertEqual(refilledOriginal.normalizedAmounts?.final, 8000)
+
+        let discounted = copy.editingFinalTotal("90").editingDiscount("10").editingOriginalTotal("180")
+        XCTAssertEqual(discounted.normalizedAmounts?.final, 17000)
         XCTAssertNil(copy.editingOriginalTotal("19").normalizedAmounts)
 
         bill.quantity = 2

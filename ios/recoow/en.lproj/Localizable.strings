@@ -1322,6 +1322,7 @@
 "请检查金额，实付合计和优惠不能超过原价合计。" = "Check the amounts. Paid total and discount cannot exceed original total.";
 "金额与数量乘积超出支持范围。" = "Amount times quantity exceeds the supported range.";
 "默认同实付 %@" = "Same as paid %@";
+"默认同原价 %@" = "Same as original %@";
 "约 %@/件" = "~%@/unit";
 "输入数量，或填单价由总价反算" = "Enter quantity, or enter unit price to calculate from total";
 "无法按当前单价整除，请调整单价或手动填写数量" = "Cannot divide evenly by this unit price. Adjust unit price or enter quantity.";
