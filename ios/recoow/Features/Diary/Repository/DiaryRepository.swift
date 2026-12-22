@@ -161,30 +161,14 @@ final class DiaryRepository: @unchecked Sendable {
         }
     }
 
-    func observeTags() -> AsyncStream<Result<[DiaryTag], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try DiaryTag
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("name").asc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { tags in
-                    continuation.yield(.success(tags))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeTags() -> AsyncValueObservation<[DiaryTag]> {
+        ValueObservation.tracking { db in
+            try DiaryTag
+                .filter(Column("deleted_at") == nil)
+                .order(Column("name").asc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     func fetchLinks(diaryIDs: [String]) throws -> [String: [DiaryLink]] {
@@ -212,30 +196,14 @@ final class DiaryRepository: @unchecked Sendable {
         }
     }
 
-    func observeEntries() -> AsyncStream<Result<[DiaryEntry], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try DiaryEntry
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("occurred_at").desc, Column("id").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { entries in
-                    continuation.yield(.success(entries))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeEntries() -> AsyncValueObservation<[DiaryEntry]> {
+        ValueObservation.tracking { db in
+            try DiaryEntry
+                .filter(Column("deleted_at") == nil)
+                .order(Column("occurred_at").desc, Column("id").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func reconcileLinks(

@@ -160,116 +160,52 @@ final class DecisionRepository: @unchecked Sendable {
         }
     }
 
-    func observeCollections() -> AsyncStream<Result<[DecisionCollection], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try DecisionCollection
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("updated_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { collections in
-                    continuation.yield(.success(collections))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeCollections() -> AsyncValueObservation<[DecisionCollection]> {
+        ValueObservation.tracking { db in
+            try DecisionCollection
+                .filter(Column("deleted_at") == nil)
+                .order(Column("updated_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeOptions(collectionID: String) -> AsyncStream<Result<[DecisionOption], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try DecisionOption
-                    .filter(Column("collection_id") == collectionID)
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("updated_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { options in
-                    continuation.yield(.success(options))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeOptions(collectionID: String) -> AsyncValueObservation<[DecisionOption]> {
+        ValueObservation.tracking { db in
+            try DecisionOption
+                .filter(Column("collection_id") == collectionID)
+                .filter(Column("deleted_at") == nil)
+                .order(Column("updated_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeChoiceRecords(collectionID: String? = nil) -> AsyncStream<Result<[DecisionChoiceRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                var request = DecisionChoiceRecord
-                    .filter(Column("deleted_at") == nil)
+    func observeChoiceRecords(collectionID: String? = nil) -> AsyncValueObservation<[DecisionChoiceRecord]> {
+        ValueObservation.tracking { db in
+            var request = DecisionChoiceRecord
+                .filter(Column("deleted_at") == nil)
 
-                if let collectionID {
-                    request = request.filter(Column("collection_id") == collectionID)
-                }
-
-                return try request
-                    .order(Column("selected_at").desc)
-                    .fetchAll(db)
+            if let collectionID {
+                request = request.filter(Column("collection_id") == collectionID)
             }
 
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { records in
-                    continuation.yield(.success(records))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+            return try request
+                .order(Column("selected_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeChoiceRecordsForStatistics() -> AsyncStream<Result<[DecisionChoiceRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try DecisionChoiceRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("selected_at").desc)
-                    .selectingAllColumns(except: ["option_image_data"], db: db)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { records in
-                    continuation.yield(.success(records))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeChoiceRecordsForStatistics() -> AsyncValueObservation<[DecisionChoiceRecord]> {
+        ValueObservation.tracking { db in
+            try DecisionChoiceRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("selected_at").desc)
+                .selectingAllColumns(except: ["option_image_data"], db: db)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func appendChange(db: Database, record: DecisionCollection, operation: ChangeOperation) throws {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// LWW 冲突输入的最小契约。业务实体只要暴露这两个字段即可复用策略。
-protocol ConflictComparableRecord {
+nonisolated protocol ConflictComparableRecord {
     var updatedAt: Int64 { get }
     var deviceID: String { get }
 }

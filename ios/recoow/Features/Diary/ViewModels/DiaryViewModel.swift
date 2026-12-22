@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -115,9 +116,8 @@ final class DiaryViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeEntries() {
-                switch result {
-                case .success(let entries):
+            do {
+                for try await entries in repository.observeEntries() {
                     self.entries = entries
                     do {
                         self.linksByDiaryID = try repository.fetchLinks(diaryIDs: entries.map(\.id))
@@ -126,9 +126,10 @@ final class DiaryViewModel {
                     } catch {
                         self.errorMessage = error.localizedDescription
                     }
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }
@@ -139,14 +140,14 @@ final class DiaryViewModel {
         tagObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeTags() {
-                switch result {
-                case .success(let tags):
+            do {
+                for try await tags in repository.observeTags() {
                     self.tags = tags
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

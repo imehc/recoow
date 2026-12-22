@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-enum ReminderScheduleKind: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum ReminderScheduleKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case single
     case dateRange
     case weekdays

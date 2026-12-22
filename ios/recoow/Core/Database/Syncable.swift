@@ -2,14 +2,14 @@ import Foundation
 import GRDB
 
 /// 本地同步状态。0 表示已进入 outbox，等待未来服务端同步。
-enum SyncStatus: Int, Codable, Sendable {
+nonisolated enum SyncStatus: Int, Codable, Sendable {
     case pending = 0
     case synced = 1
     case conflicted = 2
 }
 
 /// 所有可同步业务表共享的元数据契约。
-protocol SyncableRecord {
+nonisolated protocol SyncableRecord {
     var id: String { get }
     var createdAt: Int64 { get }
     var updatedAt: Int64 { get set }
@@ -19,7 +19,7 @@ protocol SyncableRecord {
     var serverVersion: Int64? { get set }
 }
 
-extension SyncableRecord {
+nonisolated extension SyncableRecord {
     static func nowMilliseconds() -> Int64 {
         Int64(Date().timeIntervalSince1970 * 1000)
     }

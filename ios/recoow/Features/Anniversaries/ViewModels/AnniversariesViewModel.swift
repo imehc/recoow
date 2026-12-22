@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -58,14 +59,14 @@ final class AnniversariesViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeAnniversaries() {
-                switch result {
-                case .success(let anniversaries):
+            do {
+                for try await anniversaries in repository.observeAnniversaries() {
                     self.anniversaries = anniversaries
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 一条物品位置记录。
-struct StoredItem: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
+nonisolated struct StoredItem: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
     static let databaseTableName = "stored_items"
 
     var id: String

@@ -72,23 +72,15 @@ final class MediaAssetRepository: @unchecked Sendable {
     }
 
     /// 只观察元信息，不加载图片文件或 inline_data；所有引用视图共用这一份索引。
-    func observeImageTitles() -> AsyncStream<Result<[String: String], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                let rows = try Row.fetchAll(db, sql: "SELECT id, title FROM media_assets WHERE kind = 'image' AND deleted_at IS NULL")
-                return Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (String, String)? in
-                    guard let title = MediaAsset.normalizedTitle(row["title"]) else { return nil }
-                    return (row["id"], title)
-                })
-            }
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { continuation.yield(.failure($0)) },
-                onChange: { continuation.yield(.success($0)) }
-            )
-            continuation.onTermination = { @Sendable _ in cancellable.cancel() }
+    func observeImageTitles() -> AsyncValueObservation<[String: String]> {
+        ValueObservation.tracking { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, title FROM media_assets WHERE kind = 'image' AND deleted_at IS NULL")
+            return Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (String, String)? in
+                guard let title = MediaAsset.normalizedTitle(row["title"]) else { return nil }
+                return (row["id"], title)
+            })
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     func updateImageAssetTitle(id: String, title: String?) throws {

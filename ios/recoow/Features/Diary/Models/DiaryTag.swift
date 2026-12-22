@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 日记独立标签分类，例如“工作”“旅行”“灵感”。
-struct DiaryTag: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct DiaryTag: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "diary_tags"
 
     var id: String

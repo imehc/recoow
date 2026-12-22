@@ -284,6 +284,11 @@ final class RemoteSyncEngine: SyncEngine, @unchecked Sendable {
                 progress.reset()
                 return nil
             }
+            // GRDB 7 异步读写会响应 Task 取消；主动取消扫描不应覆盖上次同步状态或记录失败重试。
+            if error is CancellationError {
+                progress.reset()
+                return nil
+            }
             if case CloudAPIError.incompatible = error {
                 // 只有已成功获取能力响应并确认契约不兼容，才关闭同步；离线仍走普通重试。
                 config.lastSyncState = "incompatible"

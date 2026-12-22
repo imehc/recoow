@@ -135,22 +135,44 @@ nonisolated final class SyncMediaTransfer: @unchecked Sendable {
         try SyncRowApplier.queueNotification(db: db, table: table, id: id, version: SyncableTimestamp.nowMilliseconds())
     }
 
+    private nonisolated struct PendingMediaJob: FetchableRecord, Decodable, Sendable {
+        let id: Int64
+        let tableName: String
+        let entityID: String
+        let columnName: String
+        let objectKey: String
+        let checksum: String
+        let size: Int64
+        let contentType: String
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case tableName = "table_name"
+            case entityID = "entity_id"
+            case columnName = "column_name"
+            case objectKey = "object_key"
+            case checksum
+            case size
+            case contentType = "content_type"
+        }
+    }
+
     func transfer(scope: String, direction: String, api: RecoowAPIClient, isCurrent: @escaping @Sendable () -> Bool,
                   onProgress: (@Sendable (Int, Int) async -> Void)? = nil) async throws -> Int {
         let jobs = try await database.reader.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM sync_media_jobs WHERE scope = ? AND direction = ? AND state = 'pending' ORDER BY id",
-                             arguments: [scope, direction])
+            try PendingMediaJob.fetchAll(db, sql: "SELECT * FROM sync_media_jobs WHERE scope = ? AND direction = ? AND state = 'pending' ORDER BY id",
+                                         arguments: [scope, direction])
         }
         var count = 0
         var handled = 0
         for job in jobs {
             guard isCurrent() else { throw CloudAPIError.syncRejected(AppLocalization.string("连接已改变，已停止媒体传输")) }
-            let identifier: Int64 = job["id"]
-            let table: String = job["table_name"]
-            let entityID: String = job["entity_id"]
-            let field: String = job["column_name"]
-            let reference = try SyncMediaReference(object: ["key": job["object_key"] as String, "checksum": job["checksum"] as String,
-                                                           "size": job["size"] as Int64, "contentType": job["content_type"] as String])
+            let identifier = job.id
+            let table = job.tableName
+            let entityID = job.entityID
+            let field = job.columnName
+            let reference = try SyncMediaReference(object: ["key": job.objectKey, "checksum": job.checksum,
+                                                           "size": job.size, "contentType": job.contentType])
             do {
                 let bytes: Data
                 if direction == "upload" {
@@ -186,6 +208,8 @@ nonisolated final class SyncMediaTransfer: @unchecked Sendable {
                 }
                 count += 1
             } catch {
+                // GRDB 7 异步写入响应 Task 取消；主动取消同步时不计作媒体任务失败。
+                if error is CancellationError { throw error }
                 try await database.writer.write { db in
                     guard isCurrent() else { return }
                     try db.execute(sql: """

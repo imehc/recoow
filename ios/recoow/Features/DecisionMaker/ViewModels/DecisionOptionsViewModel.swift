@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -39,28 +40,28 @@ final class DecisionOptionsViewModel {
         optionsObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeOptions(collectionID: collectionID) {
-                switch result {
-                case .success(let options):
+            do {
+                for try await options in repository.observeOptions(collectionID: collectionID) {
                     self.options = options
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
 
         historyObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeChoiceRecords(collectionID: collectionID) {
-                switch result {
-                case .success(let records):
+            do {
+                for try await records in repository.observeChoiceRecords(collectionID: collectionID) {
                     self.choiceRecords = records
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 距离、时长和速度格式化集中管理，避免各页面展示口径不一致。
-enum AppFormatters {
+nonisolated enum AppFormatters {
     static func distance(_ meters: Double) -> String {
         if meters >= 1000 {
             return String(format: "%.2f km", meters / 1000)

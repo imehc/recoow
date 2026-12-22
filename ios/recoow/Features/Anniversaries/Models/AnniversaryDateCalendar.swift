@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-enum AnniversaryDateCalendar: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum AnniversaryDateCalendar: String, CaseIterable, Identifiable, Codable, Sendable {
     case gregorian
     case chinese
 

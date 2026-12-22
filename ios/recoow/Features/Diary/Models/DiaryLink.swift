@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct DiaryLink: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct DiaryLink: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "diary_links"
 
     var id: String

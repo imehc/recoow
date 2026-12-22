@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 import SwiftUI
 
@@ -99,9 +100,8 @@ final class RemindersViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeReminders() {
-                switch result {
-                case .success(let reminders):
+            do {
+                for try await reminders in repository.observeReminders() {
                     // 快照为空说明没有需要保持的顺序（首次加载 / 此前没有进行中任务），直接归位、不做动画，
                     // 避免整列表「飞入」。否则保持现有顺序、只更新内容，不让观察流回推把行挪位。
                     if self.activeOrderSnapshot.isEmpty {
@@ -113,9 +113,11 @@ final class RemindersViewModel {
                         }
                     }
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
+                    self.hasLoadedReminders = true
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
                 self.hasLoadedReminders = true
             }
         }

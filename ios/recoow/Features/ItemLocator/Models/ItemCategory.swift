@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 物品分类，例如“证件”“工具”“数码配件”。
-struct ItemCategory: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct ItemCategory: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "item_categories"
 
     var id: String

@@ -166,14 +166,14 @@ final class MediaAssetTitleTests: XCTestCase {
         defer { fixture.cleanUp() }
         let asset = try fixture.create(fixture.imageData())
         var iterator = fixture.repository.observeImageTitles().makeAsyncIterator()
-        let initial = await iterator.next()
-        XCTAssertEqual(try initial?.get(), [:])
+        let initial = try await iterator.next()
+        XCTAssertEqual(initial, [:])
         try fixture.repository.updateImageAssetTitle(id: asset.id, title: "新标题")
-        let renamed = await iterator.next()
-        XCTAssertEqual(try renamed?.get()[asset.id], "新标题")
+        let renamed = try await iterator.next()
+        XCTAssertEqual(renamed?[asset.id], "新标题")
         try fixture.repository.updateImageAssetTitle(id: asset.id, title: nil)
-        let cleared = await iterator.next()
-        XCTAssertNil(try cleared?.get()[asset.id])
+        let cleared = try await iterator.next()
+        XCTAssertNil(cleared?[asset.id])
     }
 }
 

@@ -174,56 +174,24 @@ final class BillRepository: @unchecked Sendable {
         }
     }
 
-    func observeBills() -> AsyncStream<Result<[BillRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try BillRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("occurred_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { bills in
-                    continuation.yield(.success(bills))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeBills() -> AsyncValueObservation<[BillRecord]> {
+        ValueObservation.tracking { db in
+            try BillRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("occurred_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeStoredValueAccounts() -> AsyncStream<Result<[StoredValueAccount], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try StoredValueAccount
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("name").asc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { accounts in
-                    continuation.yield(.success(accounts))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeStoredValueAccounts() -> AsyncValueObservation<[StoredValueAccount]> {
+        ValueObservation.tracking { db in
+            try StoredValueAccount
+                .filter(Column("deleted_at") == nil)
+                .order(Column("name").asc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func prepareBalanceEffects(db: Database, previous: BillRecord?, record: inout BillRecord) throws {

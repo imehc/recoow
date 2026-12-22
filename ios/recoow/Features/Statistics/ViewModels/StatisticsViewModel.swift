@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -264,14 +265,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in trackRepository.observeTracks() {
-                switch result {
-                case .success(let tracks):
+            do {
+                for try await tracks in trackRepository.observeTracks() {
                     self.tracks = tracks
                     self.removeError(prefix: "tracks")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "tracks")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "tracks")
             }
         })
     }
@@ -280,14 +281,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in decisionRepository.observeChoiceRecordsForStatistics() {
-                switch result {
-                case .success(let records):
+            do {
+                for try await records in decisionRepository.observeChoiceRecordsForStatistics() {
                     self.decisionRecords = records
                     self.removeError(prefix: "decision")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "decision")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "decision")
             }
         })
     }
@@ -296,14 +297,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in itemLocatorRepository.observeItemsForStatistics() {
-                switch result {
-                case .success(let items):
+            do {
+                for try await items in itemLocatorRepository.observeItemsForStatistics() {
                     self.items = items
                     self.removeError(prefix: "items")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "items")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "items")
             }
         })
     }
@@ -312,14 +313,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in reminderRepository.observeRemindersForStatistics() {
-                switch result {
-                case .success(let reminders):
+            do {
+                for try await reminders in reminderRepository.observeRemindersForStatistics() {
                     self.reminders = reminders
                     self.removeError(prefix: "reminders")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "reminders")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "reminders")
             }
         })
     }
@@ -328,14 +329,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in billRepository.observeBills() {
-                switch result {
-                case .success(let bills):
+            do {
+                for try await bills in billRepository.observeBills() {
                     self.bills = bills
                     self.removeError(prefix: "bills")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "bills")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "bills")
             }
         })
     }
@@ -344,14 +345,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in foodJournalRepository.observeEntries() {
-                switch result {
-                case .success(let snapshot):
+            do {
+                for try await snapshot in foodJournalRepository.observeEntries() {
                     self.foodEntries = snapshot.entries
                     self.removeError(prefix: "food")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "food")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "food")
             }
         })
     }
@@ -360,14 +361,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in diaryRepository.observeEntries() {
-                switch result {
-                case .success(let diaries):
+            do {
+                for try await diaries in diaryRepository.observeEntries() {
                     self.diaries = diaries
                     self.removeError(prefix: "diaries")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "diaries")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "diaries")
             }
         })
     }
@@ -376,14 +377,14 @@ final class StatisticsViewModel {
         observationTasks.append(Task { [weak self] in
             guard let self else { return }
 
-            for await result in anniversaryRepository.observeAnniversaries() {
-                switch result {
-                case .success(let anniversaries):
+            do {
+                for try await anniversaries in anniversaryRepository.observeAnniversaries() {
                     self.anniversaries = anniversaries
                     self.removeError(prefix: "anniversaries")
-                case .failure(let error):
-                    self.setError(error.localizedDescription, prefix: "anniversaries")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.setError(error.localizedDescription, prefix: "anniversaries")
             }
         })
     }
