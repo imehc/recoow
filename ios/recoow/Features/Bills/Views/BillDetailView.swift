@@ -11,10 +11,23 @@ struct BillDetailView: View {
 
     let billID: String
     let billImageTransition: Namespace.ID?
+    let fallbackBill: BillRecord?
+
+    init(
+        viewModel: BillsViewModel,
+        billID: String,
+        billImageTransition: Namespace.ID?,
+        fallbackBill: BillRecord? = nil
+    ) {
+        self.viewModel = viewModel
+        self.billID = billID
+        self.billImageTransition = billImageTransition
+        self.fallbackBill = fallbackBill
+    }
 
     var body: some View {
         Group {
-            if let bill = viewModel.bill(id: billID) {
+            if let bill = resolvedBill {
                 content(for: bill)
             } else {
                 ContentUnavailableView("账单不存在", systemImage: "receipt")
@@ -40,6 +53,17 @@ struct BillDetailView: View {
         }
     }
 
+    private var resolvedBill: BillRecord? {
+        if let bill = viewModel.bill(id: billID) {
+            return bill
+        }
+        // viewModel 已完成全量观测但查不到该记录时，说明账单已被删除，不回退到快照。
+        if viewModel.bills.isEmpty {
+            return fallbackBill
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func content(for bill: BillRecord) -> some View {
         if bill.hasImage, let billImageTransition {
@@ -54,7 +78,7 @@ struct BillDetailView: View {
         List {
             if bill.hasImage {
                 Section {
-                    PhotoSquareImageView(imageData: bill.resolvedImageData, systemImage: "receipt.fill")
+                    PhotoSquareImageView(imageReference: bill.imageReference, systemImage: "receipt.fill")
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                 } header: {

@@ -83,7 +83,7 @@ struct ReminderDetailView: View {
         List {
             if reminder.hasImage {
                 Section {
-                    PhotoSquareImageView(imageData: reminder.resolvedImageData, systemImage: "bell.fill")
+                    PhotoSquareImageView(imageReference: reminder.imageReference, systemImage: "bell.fill")
                 } header: {
                     MediaAssetSectionHeader(assetID: reminder.imageAssetID)
                 }

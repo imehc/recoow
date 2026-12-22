@@ -330,7 +330,7 @@ final class StatisticsViewModel {
             guard let self else { return }
 
             do {
-                for try await bills in billRepository.observeBills() {
+                for try await bills in billRepository.observeBillsForStatistics() {
                     self.bills = bills
                     self.removeError(prefix: "bills")
                 }

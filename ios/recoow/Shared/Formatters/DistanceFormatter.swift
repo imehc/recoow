@@ -74,16 +74,38 @@ nonisolated enum AppFormatters {
         return try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
 
-    static func money(cents: Int64) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.locale = AppLocalization.currentLocale
-        formatter.currencyCode = Locale.autoupdatingCurrent.currency?.identifier ?? "CNY"
-        formatter.maximumFractionDigits = 2
-        formatter.minimumFractionDigits = 2
+    private final class MoneyFormatterCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var formatters: [String: NumberFormatter] = [:]
 
-        let amount = Decimal(cents) / Decimal(100)
-        return formatter.string(from: amount as NSDecimalNumber) ?? String(format: "%.2f", Double(cents) / 100)
+        func string(cents: Int64) -> String {
+            let locale = AppLocalization.currentLocale
+            let currencyCode = Locale.autoupdatingCurrent.currency?.identifier ?? "CNY"
+            let key = "\(locale.identifier)|\(currencyCode)"
+            let amount = Decimal(cents) / Decimal(100)
+            return lock.withLock {
+                let formatter: NumberFormatter
+                if let cached = formatters[key] {
+                    formatter = cached
+                } else {
+                    let created = NumberFormatter()
+                    created.numberStyle = .currency
+                    created.locale = locale
+                    created.currencyCode = currencyCode
+                    created.maximumFractionDigits = 2
+                    created.minimumFractionDigits = 2
+                    formatters[key] = created
+                    formatter = created
+                }
+                return formatter.string(from: amount as NSDecimalNumber) ?? String(format: "%.2f", Double(cents) / 100)
+            }
+        }
+    }
+
+    private static let moneyFormatterCache = MoneyFormatterCache()
+
+    static func money(cents: Int64) -> String {
+        moneyFormatterCache.string(cents: cents)
     }
 
     static func amountInput(cents: Int64) -> String {

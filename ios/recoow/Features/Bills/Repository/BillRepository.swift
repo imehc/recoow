@@ -184,6 +184,18 @@ final class BillRepository: @unchecked Sendable {
         .values(in: database.reader, scheduling: .immediate)
     }
 
+    /// 统计页聚合与列表只使用元数据与素材引用，跳过旧内联 `image_data` 大块载荷。
+    func observeBillsForStatistics() -> AsyncValueObservation<[BillRecord]> {
+        ValueObservation.tracking { db in
+            try BillRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("occurred_at").desc)
+                .selectingAllColumns(except: ["image_data"], db: db)
+                .fetchAll(db)
+        }
+        .values(in: database.reader, scheduling: .immediate)
+    }
+
     func observeStoredValueAccounts() -> AsyncValueObservation<[StoredValueAccount]> {
         ValueObservation.tracking { db in
             try StoredValueAccount

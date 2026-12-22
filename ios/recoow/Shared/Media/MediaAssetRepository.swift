@@ -191,6 +191,7 @@ final class MediaAssetRepository: @unchecked Sendable {
             try asset.update(db)
             try appendChange(db: db, record: asset, operation: .delete)
         }
+        ThumbnailImageLoader.invalidateAll()
     }
 
     func reorderImageAssets(ids orderedIDs: [String]) throws {

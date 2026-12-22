@@ -8,8 +8,14 @@ final class AppDatabase: @unchecked Sendable {
     nonisolated private let syncAccess = SyncDatabaseAccess()
 
     nonisolated var syncAccessToken: UUID? { syncAccess.token }
-    nonisolated func beginDataImport() { syncAccess.beginImport() }
-    nonisolated func endDataImport() { syncAccess.endImport() }
+    nonisolated func beginDataImport() {
+        syncAccess.beginImport()
+        ThumbnailImageLoader.invalidateAll()
+    }
+    nonisolated func endDataImport() {
+        syncAccess.endImport()
+        ThumbnailImageLoader.invalidateAll()
+    }
 
     nonisolated var reader: DatabaseReader { dbQueue }
     nonisolated var writer: DatabaseWriter { dbQueue }
