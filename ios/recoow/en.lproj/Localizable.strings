@@ -532,6 +532,7 @@
 "坚持目标" = "Goal";
 "每天坚持" = "Daily Goal";
 "连续挑战 %d 天" = "%d-day streak challenge";
+"截止日期" = "Deadline";
 "目标天数" = "Target Days";
 "打卡进度" = "Check-in Progress";
 "已断签" = "Streak Broken";
@@ -546,6 +547,12 @@
 "已选择 %d 天" = "%d days selected";
 "可选范围为任务起始日到昨天。" = "Dates from the start day through yesterday can be made up.";
 "点击可补签" = "Tap to make up";
+"点击查看或撤销补签" = "Tap to view or undo make-up";
+"%@ · 补签" = "%@ · Make-up";
+"撤销补签" = "Undo Make-up";
+"确认撤销补签？" = "Undo Make-up?";
+"将移除 %@ 的补签记录，并重新计算打卡进度。" = "This will remove the make-up check-in for %@ and recalculate progress.";
+"当前没有可撤销的补签" = "No make-up record to undo";
 "需补签 %@" = "Make up %@";
 "需补签 %d 天" = "Make up %d days";
 "坚持进度" = "Goal Progress";
