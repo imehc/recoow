@@ -86,7 +86,7 @@ struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, P
         BillIncomeCategory(rawValue: category) ?? .other
     }
 
-    var billType: BillType {
+    nonisolated var billType: BillType {
         BillType(rawValue: transactionType) ?? .expense
     }
 
