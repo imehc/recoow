@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// “选什么”的一次随机结果快照。
-struct DecisionChoiceRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, ImageReferenceProviding {
+nonisolated struct DecisionChoiceRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, ImageReferenceProviding {
     static let databaseTableName = "decision_choice_records"
 
     var id: String

@@ -5,6 +5,30 @@ import XCTest
 
 @MainActor
 final class SyncCompatibilityTests: XCTestCase {
+    private nonisolated struct OutboxSnapshotRow: FetchableRecord, Decodable, Equatable, Sendable {
+        let id: Int64
+        let scope: String
+        let mutationID: String
+        let tableName: String
+        let entityID: String
+        let operation: String
+        let payloadJSON: String
+        let baseVersion: Int64
+        let status: String
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case scope
+            case mutationID = "mutation_id"
+            case tableName = "table_name"
+            case entityID = "entity_id"
+            case operation
+            case payloadJSON = "payload_json"
+            case baseVersion = "base_version"
+            case status
+        }
+    }
+
     private func client(configured: Bool = true, mode: CompatibilityProtocol.Mode = .mismatch,
                         progress: SyncProgressStore? = nil) throws
         -> (RemoteSyncEngine, RecoowSyncConfig, AppDatabase, String) {
@@ -105,7 +129,9 @@ final class SyncCompatibilityTests: XCTestCase {
                 try db.execute(sql: "INSERT INTO sync_outbox(scope, mutation_id, table_name, entity_id, operation, payload_json, base_version, status) VALUES ('existing', ?, 'diary_tags', ?, 'update', '{\"name\":\"local\"}', 0, ?)", arguments: [status, status, status])
             }
         }
-        let before = try await database.writer.read { try Row.fetchAll($0, sql: "SELECT * FROM sync_outbox ORDER BY id") }
+        let before = try await database.writer.read {
+            try OutboxSnapshotRow.fetchAll($0, sql: "SELECT id, scope, mutation_id, table_name, entity_id, operation, payload_json, base_version, status FROM sync_outbox ORDER BY id")
+        }
         CompatibilityProtocol.set(.compatibleProfiles, host: host)
         let count = CompatibilityProtocol.count(host)
         await engine.refreshCompatibilityIfPaused()
@@ -119,7 +145,9 @@ final class SyncCompatibilityTests: XCTestCase {
         XCTAssertEqual(config.activeScope, "existing")
         XCTAssertEqual(config.lastSyncedAt, Date(timeIntervalSince1970: 123))
         XCTAssertTrue(config.needsCloudResetConfirmation)
-        let after = try await database.writer.read { try Row.fetchAll($0, sql: "SELECT * FROM sync_outbox ORDER BY id") }
+        let after = try await database.writer.read {
+            try OutboxSnapshotRow.fetchAll($0, sql: "SELECT id, scope, mutation_id, table_name, entity_id, operation, payload_json, base_version, status FROM sync_outbox ORDER BY id")
+        }
         let cursor = try await database.writer.read { try Int.fetchOne($0, sql: "SELECT applied_cursor FROM sync_targets WHERE scope = 'existing'") }
         XCTAssertEqual(after, before)
         XCTAssertEqual(cursor, 42)

@@ -8,7 +8,7 @@ struct DiaryTagReference: Identifiable, Codable, Hashable, Sendable {
     var id: String { key }
 }
 
-struct DiaryEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct DiaryEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "diary_entries"
 
     var id: String

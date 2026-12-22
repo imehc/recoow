@@ -10,6 +10,7 @@ nonisolated final class MediaAssetObjectStore: @unchecked Sendable {
 
     func use(database: AppDatabase) {
         databaseLock.withLock { self.database = database }
+        ThumbnailImageLoader.invalidateAll()
     }
 
     init(fileManager: FileManager = .default) {
@@ -20,11 +21,17 @@ nonisolated final class MediaAssetObjectStore: @unchecked Sendable {
         let url = try url(for: storageKey)
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: [.atomic])
+        ThumbnailImageLoader.invalidateAll()
     }
 
     func data(for storageKey: String) -> Data? {
         guard let url = try? url(for: storageKey) else { return nil }
         return try? Data(contentsOf: url)
+    }
+
+    /// 供图片缓存层使用的版本标识；数据库或素材导入切换时变化，避免缓存命中旧库条目。
+    var databaseIdentity: ObjectIdentifier? {
+        databaseLock.withLock { database.map(ObjectIdentifier.init) }
     }
 
     func data(forAssetID assetID: String, mimeType: String = "image/jpeg") -> Data? {
@@ -91,6 +98,7 @@ nonisolated final class MediaAssetObjectStore: @unchecked Sendable {
         let url = try url(for: storageKey)
         guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return }
         try fileManager.removeItem(at: url)
+        ThumbnailImageLoader.invalidateAll()
     }
 
     func removeObjects(excluding retainedStorageKeys: Set<String>) throws -> Int {

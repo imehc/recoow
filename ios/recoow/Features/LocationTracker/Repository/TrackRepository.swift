@@ -520,30 +520,14 @@ final class TrackRepository: @unchecked Sendable {
         }
     }
 
-    func observeTracks() -> AsyncStream<Result<[Track], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try Track
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("started_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { tracks in
-                    continuation.yield(.success(tracks))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeTracks() -> AsyncValueObservation<[Track]> {
+        ValueObservation.tracking { db in
+            try Track
+                .filter(Column("deleted_at") == nil)
+                .order(Column("started_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func deleteTrack(id: String, db: Database) throws {

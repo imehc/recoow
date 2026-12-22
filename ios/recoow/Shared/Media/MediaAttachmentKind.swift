@@ -1,6 +1,6 @@
 import Foundation
 
-enum MediaAttachmentKind: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum MediaAttachmentKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case photo
     case audio
 

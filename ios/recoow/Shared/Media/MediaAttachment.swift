@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct MediaAttachment: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct MediaAttachment: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "media_attachments"
 
     var id: String

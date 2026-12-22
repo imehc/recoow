@@ -8,7 +8,7 @@ struct StoredItemRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if item.hasImage {
-                PhotoThumbnailView(imageData: item.resolvedImageData, systemImage: "shippingbox")
+                PhotoThumbnailView(imageReference: item.imageReference, systemImage: "shippingbox")
                     .matchedTransitionSource(id: item.id, in: itemImageTransition)
             } else {
                 AppIconTileView(systemImage: "shippingbox.fill", tint: AppPalette.blue)

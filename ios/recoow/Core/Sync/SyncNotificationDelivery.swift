@@ -12,12 +12,26 @@ final class SyncNotificationDelivery: @unchecked Sendable {
         anniversaries = AnniversaryNotificationService(scheduler: scheduler)
     }
 
+    private nonisolated struct PendingNotificationJob: FetchableRecord, Decodable, Sendable {
+        let tableName: String
+        let entityID: String
+        let version: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case tableName = "table_name"
+            case entityID = "entity_id"
+            case version
+        }
+    }
+
     func flush() async throws {
-        let jobs = try await database.reader.read { db in try Row.fetchAll(db, sql: "SELECT * FROM sync_notification_jobs") }
+        let jobs = try await database.reader.read { db in
+            try PendingNotificationJob.fetchAll(db, sql: "SELECT * FROM sync_notification_jobs")
+        }
         for job in jobs {
-            let table: String = job["table_name"]
-            let id: String = job["entity_id"]
-            let version: Int64 = job["version"]
+            let table = job.tableName
+            let id = job.entityID
+            let version = job.version
             if table == "reminders" {
                 let record = try await database.reader.read { db in try ReminderRecord.fetchOne(db, key: id) }
                 if let record, record.deletedAt == nil { try await reminders.reschedule(record) }

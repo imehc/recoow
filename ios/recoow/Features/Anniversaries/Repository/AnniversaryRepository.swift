@@ -85,30 +85,14 @@ final class AnniversaryRepository: @unchecked Sendable {
         }
     }
 
-    func observeAnniversaries() -> AsyncStream<Result<[AnniversaryRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try AnniversaryRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("occurred_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { anniversaries in
-                    continuation.yield(.success(anniversaries))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeAnniversaries() -> AsyncValueObservation<[AnniversaryRecord]> {
+        ValueObservation.tracking { db in
+            try AnniversaryRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("occurred_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func appendChange(db: Database, record: AnniversaryRecord, operation: ChangeOperation) throws {

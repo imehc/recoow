@@ -119,57 +119,25 @@ final class ReminderRepository: @unchecked Sendable {
         }
     }
 
-    func observeReminders() -> AsyncStream<Result<[ReminderRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try ReminderRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("scheduled_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { reminders in
-                    continuation.yield(.success(reminders))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeReminders() -> AsyncValueObservation<[ReminderRecord]> {
+        ValueObservation.tracking { db in
+            try ReminderRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("scheduled_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeRemindersForStatistics() -> AsyncStream<Result<[ReminderRecord], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try ReminderRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("scheduled_at").desc)
-                    .selectingAllColumns(except: ["image_data"], db: db)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { reminders in
-                    continuation.yield(.success(reminders))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeRemindersForStatistics() -> AsyncValueObservation<[ReminderRecord]> {
+        ValueObservation.tracking { db in
+            try ReminderRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("scheduled_at").desc)
+                .selectingAllColumns(except: ["image_data"], db: db)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func synchronizeCompletions(db: Database, previous: ReminderRecord?, current: ReminderRecord) throws {

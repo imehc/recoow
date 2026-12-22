@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 一条本地打卡。系统通知可被用户关闭，数据库记录仍保留为离线历史。
-struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
+nonisolated struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
     static let databaseTableName = "reminders"
 
     var id: String
@@ -724,7 +724,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         return clearOccurrenceCompletion(dateKey: dateKey)
     }
 
-    nonisolated static func weekdayTitle(_ weekday: Int) -> String {
+    static func weekdayTitle(_ weekday: Int) -> String {
         switch weekday {
         case 1:
             "周日"
@@ -745,12 +745,12 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         }
     }
 
-    nonisolated static func minutesSinceStartOfDay(for date: Date, calendar: Calendar = .current) -> Int {
+    static func minutesSinceStartOfDay(for date: Date, calendar: Calendar = .current) -> Int {
         let components = calendar.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
     }
 
-    nonisolated static func dateKey(for date: Date, calendar: Calendar = .current) -> String {
+    static func dateKey(for date: Date, calendar: Calendar = .current) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
         let year = components.year ?? 0
         let month = components.month ?? 0
@@ -758,7 +758,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
-    nonisolated static func date(fromDateKey dateKey: String, calendar: Calendar = .current) -> Date? {
+    static func date(fromDateKey dateKey: String, calendar: Calendar = .current) -> Date? {
         let components = dateKey.split(separator: "-").compactMap { Int($0) }
         guard components.count == 3 else { return nil }
 
@@ -772,12 +772,12 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         )
     }
 
-    private nonisolated static func rawValue(for dateKeys: Set<String>) -> String? {
+    private static func rawValue(for dateKeys: Set<String>) -> String? {
         let value = dateKeys.sorted().joined(separator: ",")
         return value.isEmpty ? nil : value
     }
 
-    private nonisolated static func rawValue(for completionRecords: [ReminderCheckInCompletion]) -> String? {
+    private static func rawValue(for completionRecords: [ReminderCheckInCompletion]) -> String? {
         let sortedRecords = completionRecords.sorted { $0.dateKey < $1.dateKey }
         guard sortedRecords.isEmpty == false,
               let data = try? JSONEncoder().encode(sortedRecords) else {

@@ -47,9 +47,8 @@ struct StatisticsView: View {
         .task {
             guard viewModel == nil else { return }
 
-            let billsModel = container.makeBillsViewModel()
-            billsModel.startObserving()
-            billsViewModel = billsModel
+            // 仅创建实例，待打开账单统计明细时再开始观察全量账单，避免统计页重复订阅全表。
+            billsViewModel = container.makeBillsViewModel()
 
             let model = container.makeStatisticsViewModel()
             model.startObserving()

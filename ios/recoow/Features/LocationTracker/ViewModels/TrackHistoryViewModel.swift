@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -27,9 +28,8 @@ final class TrackHistoryViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeTracks() {
-                switch result {
-                case .success(let tracks):
+            do {
+                for try await tracks in repository.observeTracks() {
                     self.tracks = tracks
                     do {
                         self.pointCounts = try repository.fetchPointCounts(trackIDs: tracks.map(\.id))
@@ -37,9 +37,10 @@ final class TrackHistoryViewModel {
                     } catch {
                         self.errorMessage = error.localizedDescription
                     }
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

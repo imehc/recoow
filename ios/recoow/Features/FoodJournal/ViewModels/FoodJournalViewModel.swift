@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -89,9 +90,8 @@ final class FoodJournalViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeEntries() {
-                switch result {
-                case .success(let snapshot):
+            do {
+                for try await snapshot in repository.observeEntries() {
                     self.entries = snapshot.entries
                     self.dayRecords = snapshot.dayRecords
                     do {
@@ -100,9 +100,10 @@ final class FoodJournalViewModel {
                     } catch {
                         self.errorMessage = error.localizedDescription
                     }
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

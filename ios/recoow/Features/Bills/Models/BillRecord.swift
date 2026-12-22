@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 一条本地账单记录。金额以分为单位保存，避免小数计算误差。
-struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
+nonisolated struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord, MutableStandardImageReferenceProviding {
     static let databaseTableName = "bills"
 
     var id: String
@@ -86,7 +86,7 @@ struct BillRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, P
         BillIncomeCategory(rawValue: category) ?? .other
     }
 
-    nonisolated var billType: BillType {
+    var billType: BillType {
         BillType(rawValue: transactionType) ?? .expense
     }
 

@@ -1,4 +1,5 @@
 import Combine
+import GRDB
 import SwiftUI
 
 /// 应用根导航。后续新增工具时，在 ToolRoute 中追加入口即可继承主页、设置和详情隐藏 Tab 的规则。
@@ -69,9 +70,14 @@ struct AppRoot: View {
         .environment(\.locale, language.locale)
         .preferredColorScheme(container.appPreferences.colorScheme)
         .task {
-            for await result in container.mediaAssetRepository.observeImageTitles() {
+            do {
+                for try await titles in container.mediaAssetRepository.observeImageTitles() {
+                    guard !Task.isCancelled else { return }
+                    container.mediaAssetTitles = titles
+                }
+            } catch {
                 guard !Task.isCancelled else { return }
-                container.mediaAssetTitles = (try? result.get()) ?? [:]
+                container.mediaAssetTitles = [:]
             }
         }
         .onOpenURL { url in

@@ -9,19 +9,60 @@ struct StatisticsBillDetailSheet: View {
         let metricTotalCents: Int64
         /// 周期全量账单，已按发生时间倒序。
         let periodBills: [BillRecord]
+        /// 列表展示子集，构造时预先筛选，避免每次重绘重复过滤。
+        let bills: [BillRecord]
+        // 五项概览仅在「账单数量」详情页展示，且始终基于周期全量，不随指标筛选变化。
+        let expenseTotalCents: Int64
+        let incomeTotalCents: Int64
+        let discountCents: Int64
+        let storedValueUseCents: Int64
 
-        /// 列表展示子集，概览不基于它。
-        var bills: [BillRecord] {
-            metric.bills(from: periodBills)
+        init(
+            titleKey: String,
+            metric: StatisticsBillMetric,
+            metricTotalCents: Int64,
+            periodBills: [BillRecord]
+        ) {
+            self.titleKey = titleKey
+            self.metric = metric
+            self.metricTotalCents = metricTotalCents
+            self.periodBills = periodBills
+            self.bills = metric.bills(from: periodBills)
+
+            var expense: Int64 = 0
+            var income: Int64 = 0
+            var discount: Int64 = 0
+            var storedValueUse: Int64 = 0
+            for bill in periodBills {
+                switch bill.billType {
+                case .expense:
+                    expense += bill.countedAmountCents
+                    discount += bill.countedDiscountCents
+                case .income:
+                    income += bill.countedAmountCents
+                case .storedValueUse:
+                    storedValueUse += bill.countedAmountCents
+                }
+            }
+            self.expenseTotalCents = expense
+            self.incomeTotalCents = income
+            self.discountCents = discount
+            self.storedValueUseCents = storedValueUse
         }
     }
 
     @Environment(\.dismiss) private var dismiss
-    @Bindable var viewModel: BillsViewModel
-    @Namespace private var billImageTransition
+    let viewModel: BillsViewModel
     @State private var sortOption: StatisticsBillSortOption = .date
+    @State private var displayedBills: [BillRecord]
 
     let context: Context
+
+    init(viewModel: BillsViewModel, context: Context) {
+        self.viewModel = viewModel
+        self.context = context
+        _displayedBills = State(initialValue: context.bills)
+    }
 
     var body: some View {
         NavigationStack {
@@ -29,10 +70,10 @@ struct StatisticsBillDetailSheet: View {
                 Section("概览") {
                     if context.metric == .count {
                         LabeledContent("账单数量", value: AppLocalization.format("%d 条", context.periodBills.count))
-                        LabeledContent("支出", value: AppFormatters.money(cents: expenseTotalCents))
-                        LabeledContent("收入", value: AppFormatters.money(cents: incomeTotalCents))
-                        LabeledContent("优惠", value: AppFormatters.money(cents: discountCents))
-                        LabeledContent("储值消费", value: AppFormatters.money(cents: storedValueUseCents))
+                        LabeledContent("支出", value: AppFormatters.money(cents: context.expenseTotalCents))
+                        LabeledContent("收入", value: AppFormatters.money(cents: context.incomeTotalCents))
+                        LabeledContent("优惠", value: AppFormatters.money(cents: context.discountCents))
+                        LabeledContent("储值消费", value: AppFormatters.money(cents: context.storedValueUseCents))
                     } else {
                         LabeledContent(
                             context.metric.localizedTitle,
@@ -52,7 +93,9 @@ struct StatisticsBillDetailSheet: View {
                     Section {
                         ForEach(displayedBills) { bill in
                             NavigationLink(value: BillRoute(id: bill.id)) {
-                                BillRow(bill: bill, billImageTransition: billImageTransition)
+                                // Sheet 内嵌套 NavigationStack 时，zoom 转场会与 presentationDetents 争抢几何坐标，
+                                // 导致转场掉帧和返回后列表滚动位置错乱；这里改用原生 push/pop。
+                                BillRow(bill: bill)
                             }
                         }
                     } header: {
@@ -96,7 +139,8 @@ struct StatisticsBillDetailSheet: View {
                 BillDetailView(
                     viewModel: viewModel,
                     billID: route.id,
-                    billImageTransition: billImageTransition
+                    billImageTransition: nil,
+                    fallbackBill: context.bills.first { $0.id == route.id }
                 )
             }
             .toolbar {
@@ -104,41 +148,13 @@ struct StatisticsBillDetailSheet: View {
                     Button("完成", action: dismiss.callAsFunction)
                 }
             }
-            .onAppear {
-                if viewModel.bills.isEmpty {
-                    viewModel.bills = context.periodBills
-                }
+            .onChange(of: sortOption) { _, nextSort in
+                displayedBills = nextSort.applying(to: context.bills, amount: context.metric.amountCents(of:))
+            }
+            .task(id: context.id) {
+                viewModel.startObserving()
             }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private var displayedBills: [BillRecord] {
-        sortOption.applying(to: context.bills, amount: context.metric.amountCents(of:))
-    }
-
-    // 五项概览仅在「账单数量」详情页展示，且始终基于周期全量，不随指标筛选变化。
-    private var expenseTotalCents: Int64 {
-        context.periodBills
-            .filter { $0.billType == .expense }
-            .reduce(0) { $0 + $1.countedAmountCents }
-    }
-
-    private var incomeTotalCents: Int64 {
-        context.periodBills
-            .filter { $0.billType == .income }
-            .reduce(0) { $0 + $1.countedAmountCents }
-    }
-
-    private var discountCents: Int64 {
-        context.periodBills
-            .filter { $0.billType == .expense }
-            .reduce(0) { $0 + $1.countedDiscountCents }
-    }
-
-    private var storedValueUseCents: Int64 {
-        context.periodBills
-            .filter { $0.billType == .storedValueUse }
-            .reduce(0) { $0 + $1.countedAmountCents }
     }
 }

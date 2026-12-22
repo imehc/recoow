@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -176,14 +177,14 @@ final class ItemLocatorViewModel {
         itemObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeItems() {
-                switch result {
-                case .success(let items):
+            do {
+                for try await items in repository.observeItems() {
                     self.items = items
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }
@@ -194,14 +195,14 @@ final class ItemLocatorViewModel {
         categoryObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeCategories() {
-                switch result {
-                case .success(let categories):
+            do {
+                for try await categories in repository.observeCategories() {
                     self.categories = categories
                     self.errorMessage = nil
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

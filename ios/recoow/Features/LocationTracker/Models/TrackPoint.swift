@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 
 /// 单个定位采样点。track_points 采用 append-only 模型，便于后续增量同步。
-struct TrackPoint: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct TrackPoint: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "track_points"
 
     var id: String

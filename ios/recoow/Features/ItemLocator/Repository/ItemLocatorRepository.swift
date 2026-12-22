@@ -117,83 +117,35 @@ final class ItemLocatorRepository: @unchecked Sendable {
         }
     }
 
-    func observeCategories() -> AsyncStream<Result<[ItemCategory], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try ItemCategory
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("name").asc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { categories in
-                    continuation.yield(.success(categories))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeCategories() -> AsyncValueObservation<[ItemCategory]> {
+        ValueObservation.tracking { db in
+            try ItemCategory
+                .filter(Column("deleted_at") == nil)
+                .order(Column("name").asc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeItems() -> AsyncStream<Result<[StoredItem], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try StoredItem
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("updated_at").desc)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { items in
-                    continuation.yield(.success(items))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeItems() -> AsyncValueObservation<[StoredItem]> {
+        ValueObservation.tracking { db in
+            try StoredItem
+                .filter(Column("deleted_at") == nil)
+                .order(Column("updated_at").desc)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
-    func observeItemsForStatistics() -> AsyncStream<Result<[StoredItem], Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                try StoredItem
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("updated_at").desc)
-                    .selectingAllColumns(except: ["image_data"], db: db)
-                    .fetchAll(db)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { items in
-                    continuation.yield(.success(items))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+    func observeItemsForStatistics() -> AsyncValueObservation<[StoredItem]> {
+        ValueObservation.tracking { db in
+            try StoredItem
+                .filter(Column("deleted_at") == nil)
+                .order(Column("updated_at").desc)
+                .selectingAllColumns(except: ["image_data"], db: db)
+                .fetchAll(db)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func appendChange(db: Database, record: ItemCategory, operation: ChangeOperation) throws {

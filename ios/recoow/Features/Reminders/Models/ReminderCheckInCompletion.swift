@@ -1,6 +1,6 @@
 import Foundation
 
-enum ReminderCheckInCompletionKind: String, Codable, Sendable {
+nonisolated enum ReminderCheckInCompletionKind: String, Codable, Sendable {
     case checkIn
     case makeUp
 
@@ -23,7 +23,7 @@ enum ReminderCheckInCompletionKind: String, Codable, Sendable {
     }
 }
 
-struct ReminderCheckInCompletion: Identifiable, Codable, Hashable, Sendable {
+nonisolated struct ReminderCheckInCompletion: Identifiable, Codable, Hashable, Sendable {
     var id: String { dateKey }
 
     var dateKey: String
@@ -50,7 +50,7 @@ struct ReminderCheckInCompletion: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-enum ReminderCheckInStatus: Hashable, Sendable {
+nonisolated enum ReminderCheckInStatus: Hashable, Sendable {
     case completed
     case endedEarly
     case paused

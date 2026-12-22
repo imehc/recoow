@@ -113,14 +113,14 @@ struct DiaryBillLinkRow: View {
         if bill.hasImage {
             if let billImageTransition {
                 PhotoThumbnailView(
-                    imageData: bill.resolvedImageData,
+                    imageReference: bill.imageReference,
                     systemImage: "receipt.fill",
                     size: AppDesign.compactIconSize
                 )
                 .matchedTransitionSource(id: bill.id, in: billImageTransition)
             } else {
                 PhotoThumbnailView(
-                    imageData: bill.resolvedImageData,
+                    imageReference: bill.imageReference,
                     systemImage: "receipt.fill",
                     size: AppDesign.compactIconSize
                 )

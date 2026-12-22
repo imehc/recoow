@@ -1,6 +1,6 @@
 import Foundation
 
-struct ImageReference: Hashable, Sendable {
+nonisolated struct ImageReference: Hashable, Sendable {
     var data: Data?
     var assetID: String?
 
@@ -22,22 +22,22 @@ struct ImageReference: Hashable, Sendable {
     }
 }
 
-protocol ImageReferenceProviding {
+nonisolated protocol ImageReferenceProviding {
     var imageReference: ImageReference { get }
 }
 
-protocol StandardImageReferenceProviding: ImageReferenceProviding {
+nonisolated protocol StandardImageReferenceProviding: ImageReferenceProviding {
     var imageData: Data? { get }
     var imageAssetID: String? { get }
 }
 
-extension StandardImageReferenceProviding {
+nonisolated extension StandardImageReferenceProviding {
     var imageReference: ImageReference {
         ImageReference(data: imageData, assetID: imageAssetID)
     }
 }
 
-extension ImageReferenceProviding {
+nonisolated extension ImageReferenceProviding {
     var hasImage: Bool {
         imageReference.hasImage
     }
@@ -47,12 +47,12 @@ extension ImageReferenceProviding {
     }
 }
 
-protocol MutableStandardImageReferenceProviding: StandardImageReferenceProviding {
+nonisolated protocol MutableStandardImageReferenceProviding: StandardImageReferenceProviding {
     var imageData: Data? { get set }
     var imageAssetID: String? { get set }
 }
 
-extension MutableStandardImageReferenceProviding {
+nonisolated extension MutableStandardImageReferenceProviding {
     mutating func setImageReference(_ reference: ImageReference) {
         imageData = reference.independentData
         imageAssetID = reference.assetID

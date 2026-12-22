@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct TrackSegment: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct TrackSegment: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "track_segments"
 
     var id: String

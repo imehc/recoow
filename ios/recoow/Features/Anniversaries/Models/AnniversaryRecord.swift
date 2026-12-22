@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 一条纪念日。日期按原始发生日保存，重复提醒按下一次发生日期动态计算。
-struct AnniversaryRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct AnniversaryRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "anniversaries"
 
     var id: String
@@ -217,7 +217,7 @@ struct AnniversaryRecord: Identifiable, Codable, Hashable, Sendable, FetchableRe
         )
     }
 
-    nonisolated static func minutesSinceStartOfDay(for date: Date, calendar: Calendar = .current) -> Int {
+    static func minutesSinceStartOfDay(for date: Date, calendar: Calendar = .current) -> Int {
         let components = calendar.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
     }

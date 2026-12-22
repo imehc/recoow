@@ -57,8 +57,8 @@ final class BillQuantityTests: XCTestCase {
         XCTAssertEqual(try repository.fetchRecentBills(), [saved])
         XCTAssertEqual(try repository.fetchBill(id: bill.id), saved)
         var observation = repository.observeBills().makeAsyncIterator()
-        let initial = await observation.next()
-        XCTAssertEqual(try XCTUnwrap(initial).get(), [saved])
+        let initial = try await observation.next()
+        XCTAssertEqual(try XCTUnwrap(initial), [saved])
         XCTAssertEqual(try changes.fetchPending().map(\.payloadJSON), pendingBefore)
         var edited = try XCTUnwrap(repository.fetchBill(id: bill.id))
         edited.note = "升级后继续编辑"

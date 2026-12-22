@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 一次轨迹记录会话。
-struct Track: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct Track: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "tracks"
 
     var id: String
@@ -72,7 +72,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Persis
     }
 }
 
-private extension DateFormatter {
+nonisolated private extension DateFormatter {
     static func trackNameString(from date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = AppLocalization.currentLocale

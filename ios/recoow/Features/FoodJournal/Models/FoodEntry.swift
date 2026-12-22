@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "food_entries"
 
     var id: String
@@ -88,30 +88,30 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
         occurredAt = try container.decode(Int64.self, forKey: .occurredAt)
     }
 
-    nonisolated var occurredDate: Date {
+    var occurredDate: Date {
         Date(timeIntervalSince1970: Double(occurredAt) / 1000)
     }
 
-    nonisolated var foodMealKind: FoodMealKind {
+    var foodMealKind: FoodMealKind {
         FoodMealKind(rawValue: mealKind) ?? .other
     }
 
-    nonisolated var normalizedPortion: String? {
+    var normalizedPortion: String? {
         normalizedText(portion)
     }
 
-    nonisolated var normalizedNote: String? {
+    var normalizedNote: String? {
         normalizedText(note)
     }
 
-    nonisolated var subtitleText: String? {
+    var subtitleText: String? {
         [normalizedPortion, normalizedNote]
             .compactMap(\.self)
             .joined(separator: " · ")
             .nilIfEmpty
     }
 
-    nonisolated var billIDs: [String] {
+    var billIDs: [String] {
         get {
             var seenIDs = Set<String>()
             var ids = Self.decodeBillIDs(from: billIDsJSON)
@@ -131,11 +131,11 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
         }
     }
 
-    nonisolated var linkedBillCount: Int {
+    var linkedBillCount: Int {
         billIDs.count
     }
 
-    nonisolated var hasLinkedBills: Bool {
+    var hasLinkedBills: Bool {
         billIDs.isEmpty == false
     }
 
@@ -169,7 +169,7 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
     }
 
     /// 复制饮食记录：沿用食物、餐别、份量与备注，关联账单与照片属于原记录，不跟随复制。
-    nonisolated func duplicated(occurredAt: Int64, deviceID: String) -> FoodEntry {
+    func duplicated(occurredAt: Int64, deviceID: String) -> FoodEntry {
         let now = SyncableTimestamp.nowMilliseconds()
         var copy = self
         copy.id = UUID().uuidString
@@ -184,13 +184,13 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
         return copy
     }
 
-    nonisolated static func encodeBillIDs(_ ids: [String]) -> String {
+    static func encodeBillIDs(_ ids: [String]) -> String {
         let normalizedIDs = normalizedBillIDs(ids)
         guard let data = try? JSONEncoder().encode(normalizedIDs) else { return "[]" }
         return String(decoding: data, as: UTF8.self)
     }
 
-    nonisolated private static func decodeBillIDs(from json: String) -> [String] {
+    private static func decodeBillIDs(from json: String) -> [String] {
         guard let data = json.data(using: .utf8),
               data.isEmpty == false else {
             return []
@@ -199,7 +199,7 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
         return normalizedBillIDs((try? JSONDecoder().decode([String].self, from: data)) ?? [])
     }
 
-    nonisolated private static func normalizedBillIDs(_ ids: [String]) -> [String] {
+    private static func normalizedBillIDs(_ ids: [String]) -> [String] {
         var seenIDs = Set<String>()
         return ids
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -209,7 +209,7 @@ struct FoodEntry: Identifiable, Codable, Hashable, Sendable, FetchableRecord, Pe
             }
     }
 
-    nonisolated private func normalizedText(_ value: String?) -> String? {
+    private func normalizedText(_ value: String?) -> String? {
         let trimmedValue = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmedValue.isEmpty ? nil : trimmedValue
     }

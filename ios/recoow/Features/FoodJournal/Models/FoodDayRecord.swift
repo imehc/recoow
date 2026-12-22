@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct FoodDayRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
+nonisolated struct FoodDayRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord, PersistableRecord, SyncableRecord, ConflictComparableRecord {
     static let databaseTableName = "food_day_records"
 
     var id: String
@@ -27,7 +27,7 @@ struct FoodDayRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecord
         case dayStartAt = "day_start_at"
     }
 
-    nonisolated var normalizedTitle: String? {
+    var normalizedTitle: String? {
         let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
     }

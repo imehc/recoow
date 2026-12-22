@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -125,28 +126,28 @@ final class BillsViewModel {
         observationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeBills() {
-                switch result {
-                case .success(let bills):
+            do {
+                for try await bills in repository.observeBills() {
                     self.bills = bills
                     self.billsObservationError = nil
-                case .failure(let error):
-                    self.billsObservationError = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.billsObservationError = error.localizedDescription
             }
         }
 
         storedValueAccountsObservationTask = Task { [weak self] in
             guard let self else { return }
 
-            for await result in repository.observeStoredValueAccounts() {
-                switch result {
-                case .success(let accounts):
+            do {
+                for try await accounts in repository.observeStoredValueAccounts() {
                     self.storedValueAccounts = accounts
                     self.accountsObservationError = nil
-                case .failure(let error):
-                    self.accountsObservationError = error.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.accountsObservationError = error.localizedDescription
             }
         }
     }

@@ -200,37 +200,21 @@ final class FoodJournalRepository: @unchecked Sendable {
         }
     }
 
-    func observeEntries() -> AsyncStream<Result<FoodJournalRepositorySnapshot, Error>> {
-        AsyncStream { continuation in
-            let observation = ValueObservation.tracking { db in
-                let entries = try FoodEntry
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("occurred_at").desc, Column("id").desc)
-                    .fetchAll(db)
+    func observeEntries() -> AsyncValueObservation<FoodJournalRepositorySnapshot> {
+        ValueObservation.tracking { db in
+            let entries = try FoodEntry
+                .filter(Column("deleted_at") == nil)
+                .order(Column("occurred_at").desc, Column("id").desc)
+                .fetchAll(db)
 
-                let dayRecords = try FoodDayRecord
-                    .filter(Column("deleted_at") == nil)
-                    .order(Column("day_start_at").desc)
-                    .fetchAll(db)
+            let dayRecords = try FoodDayRecord
+                .filter(Column("deleted_at") == nil)
+                .order(Column("day_start_at").desc)
+                .fetchAll(db)
 
-                return FoodJournalRepositorySnapshot(entries: entries, dayRecords: dayRecords)
-            }
-
-            let cancellable = observation.start(
-                in: database.reader,
-                scheduling: .immediate,
-                onError: { error in
-                    continuation.yield(.failure(error))
-                },
-                onChange: { entries in
-                    continuation.yield(.success(entries))
-                }
-            )
-
-            continuation.onTermination = { @Sendable _ in
-                cancellable.cancel()
-            }
+            return FoodJournalRepositorySnapshot(entries: entries, dayRecords: dayRecords)
         }
+        .values(in: database.reader, scheduling: .immediate)
     }
 
     private func appendChange(db: Database, record: FoodEntry, operation: ChangeOperation) throws {
