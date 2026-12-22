@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +53,8 @@ fun BillsScreen(viewModel: BillsViewModel, onBack: () -> Unit, recordId: String?
     LaunchedEffect(lifecycle, state.bills) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
         while (true) { viewModel.refreshTime(); delay(viewModel.nextTick()) }
     } }
+    // 列表滚动状态提升到屏幕根部，进入账单详情/编辑/储值账户后返回仍保留原位置。
+    val listState = rememberLazyListState()
     val back: () -> Unit = {
         if (!state.busy) when {
             draft != null -> viewModel.cancelDraft()
@@ -65,14 +68,14 @@ fun BillsScreen(viewModel: BillsViewModel, onBack: () -> Unit, recordId: String?
         draft != null -> BillEditor(requireNotNull(draft), state, viewModel, back)
         accounts -> AccountsScreen(state, viewModel, back)
         focusedDetail != null -> BillDetail(state.bills.firstOrNull { it.id == focusedDetail }, state, viewModel, back)
-        else -> BillsList(state, filter, viewModel, back)
+        else -> BillsList(state, filter, viewModel, listState, back)
     }
     accountDraft?.let { AccountEditor(it, state.busy, viewModel) }
     state.error?.let { message -> AlertDialog(onDismissRequest = viewModel::clearError,
         text = { Text(stringResource(message)) }, confirmButton = { TextButton(onClick = viewModel::clearError) { Text(stringResource(R.string.confirm)) } }) }
 }
 
-@Composable private fun BillsList(state: BillsState, filter: BillFilter, viewModel: BillsViewModel, onBack: () -> Unit) {
+@Composable private fun BillsList(state: BillsState, filter: BillFilter, viewModel: BillsViewModel, listState: LazyListState, onBack: () -> Unit) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
     var filters by rememberSaveable { mutableStateOf(false) }
@@ -81,7 +84,6 @@ fun BillsScreen(viewModel: BillsViewModel, onBack: () -> Unit, recordId: String?
     val keyboard = LocalSoftwareKeyboardController.current
     val closeSearch: () -> Unit = { searching = false; viewModel.filter(filter.copy(query = "")); focus.clearFocus(); keyboard?.hide() }
     BackHandler(searching) { closeSearch() }
-    val listState = rememberLazyListState()
     val rows = remember(state.bills, state.accounts, filter, locale) {
         state.bills.filter { filter.matches(it, searchable(resources, it, state.accounts)) }
             .sortedWith(compareByDescending<BillRecord> { it.occurredAt }.thenByDescending { it.id })

@@ -3,6 +3,7 @@ package imehc.recoow.feature.statistics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +48,9 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
     onTool: (ToolRoute, String?) -> Unit = { _, _ -> }, media: MediaRepository? = null) {
     var metric by rememberSaveable { mutableStateOf<BillMetric?>(null) }
     var amountSort by rememberSaveable { mutableStateOf(false) }
+    // 记录上次统计明细列表滚动位置；从账单详情返回统计页时自动恢复明细面板与滚动位置。
+    var detailsScrollIndex by rememberSaveable { mutableIntStateOf(0) }
+    var detailsScrollOffset by rememberSaveable { mutableIntStateOf(0) }
     val locale = LocalConfiguration.current.locales[0]
     val names = LocalResources.current.getStringArray(CommonR.array.record_tool_names)
     val labels = listOf(R.string.statistics_expense, R.string.statistics_income, R.string.statistics_bill_count,
@@ -174,7 +178,13 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
                                 label = stringResource(labels[index]),
                                 value = if (index == 2) numbers.format(value) else shortMoney(value),
                                 tag = "statistics_metric_$index",
-                                onClick = { metric = entry },
+                                onClick = {
+                                    if (metric != entry) {
+                                        detailsScrollIndex = 0
+                                        detailsScrollOffset = 0
+                                    }
+                                    metric = entry
+                                },
                                 icon = when (index) {
                                     0 -> CommonR.drawable.ic_bill_receipt
                                     1 -> CommonR.drawable.ic_tool_bills
@@ -221,7 +231,6 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
 
     metric?.let { selected -> if (statistics != null) {
         val details by produceState<List<BillRecord>?>(null, statistics, selected, amountSort) {
-            value = null
             value = withContext(Dispatchers.Default) {
                 statistics.rows(selected).sortedWith(
                     if (amountSort) compareByDescending<BillRecord> { statistics.amount(it, selected) }.thenByDescending { it.occurredAt }.thenBy { it.id }
@@ -229,12 +238,39 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
                 )
             }
         }
+        val detailsListState = rememberLazyListState()
+        var pendingScrollRestore by remember(selected, amountSort) { mutableStateOf(detailsScrollIndex > 0 || detailsScrollOffset > 0) }
+        LaunchedEffect(details, selected, amountSort) {
+            val loaded = details ?: return@LaunchedEffect
+            if (pendingScrollRestore) {
+                val maxIndex = (loaded.size + 1).coerceAtLeast(0)
+                val targetIndex = detailsScrollIndex.coerceAtMost(maxIndex)
+                val targetOffset = if (targetIndex == detailsScrollIndex) detailsScrollOffset else 0
+                detailsListState.scrollToItem(targetIndex, targetOffset)
+                pendingScrollRestore = false
+            }
+        }
+        LaunchedEffect(detailsListState, details != null) {
+            if (details == null) return@LaunchedEffect
+            snapshotFlow { detailsListState.firstVisibleItemIndex to detailsListState.firstVisibleItemScrollOffset }
+                .collect { (index, offset) ->
+                    if (!pendingScrollRestore) {
+                        detailsScrollIndex = index
+                        detailsScrollOffset = offset
+                    }
+                }
+        }
         RecoowBottomSheet(
-            onDismissRequest = { metric = null },
+            onDismissRequest = {
+                metric = null
+                detailsScrollIndex = 0
+                detailsScrollOffset = 0
+            },
             skipPartiallyExpanded = true,
         ) {
             LazyColumn(
                 Modifier.fillMaxWidth().testTag("statistics_bill_details"),
+                state = detailsListState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             ) {
                 item {
@@ -251,8 +287,16 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
                 }
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!amountSort, { amountSort = false }, label = { Text(stringResource(R.string.statistics_sort_date)) })
-                        FilterChip(amountSort, { amountSort = true }, label = { Text(stringResource(R.string.statistics_sort_amount)) })
+                        FilterChip(!amountSort, {
+                            amountSort = false
+                            detailsScrollIndex = 0
+                            detailsScrollOffset = 0
+                        }, label = { Text(stringResource(R.string.statistics_sort_date)) })
+                        FilterChip(amountSort, {
+                            amountSort = true
+                            detailsScrollIndex = 0
+                            detailsScrollOffset = 0
+                        }, label = { Text(stringResource(R.string.statistics_sort_amount)) })
                     }
                 }
                 if (details == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -261,7 +305,11 @@ fun StatisticsScreen(state: StatisticsState = StatisticsState(), period: BillPer
                 } else itemsIndexed(details.orEmpty(), key = { _, bill -> bill.id }) { index, bill ->
                     if (index > 0) RecoowDivider()
                     RecordBillCoverRow(bill, media, money(BigInteger.valueOf(statistics.amount(bill, selected))),
-                        onClick = { metric = null; onTool(ToolRoute.BILLS, bill.id) })
+                        onClick = {
+                            detailsScrollIndex = detailsListState.firstVisibleItemIndex
+                            detailsScrollOffset = detailsListState.firstVisibleItemScrollOffset
+                            onTool(ToolRoute.BILLS, bill.id)
+                        })
                 }
             }
         }
