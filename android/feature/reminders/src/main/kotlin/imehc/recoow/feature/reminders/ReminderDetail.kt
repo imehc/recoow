@@ -96,10 +96,13 @@ import java.time.*
                 item(key = "schedule") {
                     val next = r.upcoming(state.now, state.zone, 1).firstOrNull()
                     val weekdays = androidx.compose.ui.platform.LocalResources.current.getStringArray(R.array.reminder_weekday_names)
+                    val deadline = r.continuousDeadline(state.now, state.zone)
+                    val dateFormatter = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale)
                     val details = listOfNotNull(
                         stringResource(R.string.reminder_schedule) to stringResource(scheduleLabel(r.kind)),
                         stringResource(R.string.reminder_start) to dateTime(r.scheduledAt, state.zone),
                         r.endAt?.let { stringResource(R.string.reminder_end) to dateTime(it, state.zone) },
+                        deadline?.let { stringResource(R.string.reminder_deadline) to it.format(dateFormatter) },
                         if (r.kind == ScheduleKind.WEEKLY) stringResource(R.string.reminder_weekly_days) to r.weekdays.sorted().joinToString(" · ") { weekdays[it - 1] } else null,
                         next?.let { stringResource(R.string.reminder_next_reminder) to dateTime(it, state.zone) },
                         stringResource(R.string.reminder_lead) to if (r.lead == 0) stringResource(R.string.reminder_no_lead) else stringResource(R.string.reminder_lead_minutes, r.lead),
@@ -150,8 +153,17 @@ import java.time.*
                                         Text(dateTime(c.completedAt, state.zone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         c.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface) }
                                     }
-                                    IconButton(onClick = { operation = "date:${c.date}" }, enabled = !state.busy) {
-                                        Icon(painterResource(CommonR.drawable.ic_close), stringResource(R.string.reminder_delete_record), modifier = Modifier.size(20.dp))
+                                    val isMakeUp = c.kind == CheckInKind.MAKE_UP
+                                    IconButton(
+                                        onClick = { operation = if (isMakeUp) "undoMakeUp:${c.date}" else "date:${c.date}" },
+                                        enabled = !state.busy,
+                                        modifier = Modifier.testTag(if (isMakeUp) "reminder_undo_makeup_${c.date}" else "reminder_delete_record_${c.date}"),
+                                    ) {
+                                        Icon(
+                                            painterResource(CommonR.drawable.ic_close),
+                                            stringResource(if (isMakeUp) R.string.reminder_undo_make_up else R.string.reminder_delete_record),
+                                            modifier = Modifier.size(20.dp),
+                                        )
                                     }
                                 }
                                 if (index < completions.lastIndex) RecoowDivider()
@@ -165,11 +177,31 @@ import java.time.*
     if (r != null && preview) ImagePreview(listOf(MediaLocator(r.imageAssetId, "reminders", r.id)), 0, vm.media) { preview = false }
     if (r != null) operation?.let { op ->
         val needsReason = op in setOf(ReminderAction.PAUSE.name, ReminderAction.END_EARLY.name)
-        AlertDialog(onDismissRequest = { operation = null }, title = { Text(stringResource(R.string.reminder_confirm_action)) },
-            text = { if (needsReason) OutlinedTextField(reason, { reason = it }, label = { Text(stringResource(R.string.reminder_reason)) }, modifier = Modifier.testTag("reminder_reason"))
-                else Text(stringResource(if (op == ReminderAction.RESTORE.name) R.string.reminder_restore_hint else R.string.reminder_delete_hint)) },
-            confirmButton = { TextButton(enabled = !state.busy && (!needsReason || reason.isNotBlank()), onClick = {
-                when { op == "delete" -> vm.delete(r); op.startsWith("date:") -> vm.deleteCompletion(r, LocalDate.parse(op.removePrefix("date:"))); else -> vm.act(r, ReminderAction.valueOf(op), reason) }; operation = null
-            }) { Text(stringResource(R.string.reminder_confirm)) } }, dismissButton = { TextButton(onClick = { operation = null }) { Text(stringResource(R.string.reminder_cancel)) } })
+        val undoMakeUpDate = op.takeIf { it.startsWith("undoMakeUp:") }?.removePrefix("undoMakeUp:")?.let(LocalDate::parse)
+        val dateFormatter = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale)
+        AlertDialog(
+            onDismissRequest = { operation = null },
+            title = { Text(stringResource(if (undoMakeUpDate != null) R.string.reminder_undo_make_up_title else R.string.reminder_confirm_action)) },
+            text = {
+                when {
+                    needsReason -> OutlinedTextField(reason, { reason = it }, label = { Text(stringResource(R.string.reminder_reason)) }, modifier = Modifier.testTag("reminder_reason"))
+                    undoMakeUpDate != null -> Text(stringResource(R.string.reminder_undo_make_up_hint, undoMakeUpDate.format(dateFormatter)))
+                    op == ReminderAction.RESTORE.name -> Text(stringResource(R.string.reminder_restore_hint))
+                    else -> Text(stringResource(R.string.reminder_delete_hint))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !state.busy && (!needsReason || reason.isNotBlank()), onClick = {
+                    when {
+                        op == "delete" -> vm.delete(r)
+                        undoMakeUpDate != null -> vm.undoMakeUp(r, undoMakeUpDate)
+                        op.startsWith("date:") -> vm.deleteCompletion(r, LocalDate.parse(op.removePrefix("date:")))
+                        else -> vm.act(r, ReminderAction.valueOf(op), reason)
+                    }
+                    operation = null
+                }) { Text(stringResource(if (undoMakeUpDate != null) R.string.reminder_undo_make_up else R.string.reminder_confirm)) }
+            },
+            dismissButton = { TextButton(onClick = { operation = null }) { Text(stringResource(R.string.reminder_cancel)) } },
+        )
     }
 }

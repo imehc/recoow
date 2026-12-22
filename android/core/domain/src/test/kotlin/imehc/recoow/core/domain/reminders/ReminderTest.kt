@@ -23,23 +23,46 @@ class ReminderTest {
         assertNull(task(ScheduleKind.WEEKDAYS).occurrence(start.plusDays(5), zone))
         val weekly = task(ScheduleKind.WEEKLY).copy(weekdays = setOf(1, 2))
         assertNotNull(weekly.occurrence(start.plusDays(6), zone)); assertNull(weekly.occurrence(start.plusDays(1), zone))
-        assertNull(task(ScheduleKind.CONTINUOUS).occurrence(start.plusDays(3), zone))
+        assertNotNull(task(ScheduleKind.CONTINUOUS).occurrence(start.plusDays(3), zone))
         assertNotNull(task().occurrence(start.plusYears(10), zone))
     }
-    @Test fun todayCheckInDoesNotWaitForReminderTimeAndContinuousRequiresEarlierDays() {
+    @Test fun todayCheckInDoesNotWaitForReminderTimeAndContinuousExtendsDeadlineOnMissedDays() {
         assertTrue(task().canCheckIn(at(start, 1), zone))
-        val continuous = task(ScheduleKind.CONTINUOUS)
-        assertFalse(continuous.canCheckIn(at(start.plusDays(1)), zone))
-        assertEquals(start, continuous.firstMissed(at(start.plusDays(1)), zone))
-        val madeUp = continuous.copy(completions = listOf(completion(start)))
-        assertTrue(madeUp.canCheckIn(at(start.plusDays(1)), zone))
-        assertEquals(1, madeUp.upcoming(at(start.plusDays(1), 1), zone).size)
+        val continuous = task(ScheduleKind.CONTINUOUS).copy(targetDays = 10)
+        assertEquals(start.plusDays(9), continuous.continuousDeadline(at(start, 1), zone))
+
+        // 第 1~4 天打卡，第 5 天漏签且未补签：第 6 天可直接打卡，截止日期顺延 1 天。
+        val afterDay4 = continuous.copy(completions = (0L..3L).map { completion(start.plusDays(it)) })
+        val day6 = at(start.plusDays(5), 1)
+        assertTrue(afterDay4.canCheckIn(day6, zone))
+        assertEquals(ReminderStatus.READY, afterDay4.status(day6, zone))
+        assertEquals(start.plusDays(4), afterDay4.firstMissed(day6, zone))
+        assertEquals(start.plusDays(10), afterDay4.continuousDeadline(day6, zone))
+
+        // 打卡第 6~10 天后，第 11 天仍可打卡并完成整个挑战。
+        val afterDay10 = afterDay4.copy(completions = afterDay4.completions + (5L..9L).map { completion(start.plusDays(it)) })
+        val day11 = at(start.plusDays(10), 1)
+        assertFalse(afterDay10.completed(zone))
+        assertTrue(afterDay10.canCheckIn(day11, zone))
+        assertEquals(start.plusDays(10), afterDay10.continuousDeadline(day11, zone))
+
+        val finished = afterDay10.copy(completions = afterDay10.completions + completion(start.plusDays(10)))
+        assertTrue(finished.completed(zone))
+        assertEquals(ReminderStatus.COMPLETED, finished.status(day11, zone))
+        assertNull(finished.continuousDeadline(day11, zone))
+
+        // 补签第 5 天后截止日期收回，撤销补签后重新顺延。
+        val madeUpDay5 = afterDay4.copy(completions = afterDay4.completions + CheckIn(start.plusDays(4), day6, CheckInKind.MAKE_UP))
+        assertEquals(start.plusDays(9), madeUpDay5.continuousDeadline(day6, zone))
+        assertTrue(madeUpDay5.canUndoMakeUp(start.plusDays(4)))
+        assertFalse(madeUpDay5.canUndoMakeUp(start))
     }
-    @Test fun makeUpAcceptsAnyMissedPastDateWithinChallengeEvenWhenDisabled() {
+    @Test fun makeUpAcceptsAnyMissedPastDateUntilCompletedEvenWhenDisabled() {
         val r = task(ScheduleKind.CONTINUOUS).copy(enabled = false)
         val clock = at(start.plusDays(8))
         assertTrue(r.canMakeUp(start.plusDays(2), clock, zone))
-        assertFalse(r.canMakeUp(start.plusDays(3), clock, zone))
+        assertTrue(r.canMakeUp(start.plusDays(7), clock, zone))
+        assertFalse(r.canMakeUp(start.plusDays(8), clock, zone))
         assertFalse(task().canMakeUp(start, at(start), zone))
         assertFalse(task().copy(pausedAt = at(start)).canMakeUp(start, clock, zone))
     }

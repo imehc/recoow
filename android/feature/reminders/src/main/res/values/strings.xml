@@ -18,6 +18,7 @@
     <string name="reminder_goal">Daily goal</string>
     <string name="reminder_start">Start</string>
     <string name="reminder_end">End</string>
+    <string name="reminder_deadline">Deadline</string>
     <string name="reminder_target_days">Target days</string>
     <string name="reminder_imported_days">Imported completed days</string>
     <string name="reminder_imported_hint">Imported days count toward progress without creating daily records.</string>
@@ -62,6 +63,9 @@
     <string name="reminder_end_reason">End reason</string>
     <string name="reminder_undo">Undo today</string>
     <string name="reminder_make_up">Make up</string>
+    <string name="reminder_undo_make_up">Undo make-up</string>
+    <string name="reminder_undo_make_up_title">Undo make-up?</string>
+    <string name="reminder_undo_make_up_hint">Remove the make-up check-in for %1$s and recalculate progress?</string>
     <string name="reminder_restore">Restore task</string>
     <string name="reminder_resume">Resume</string>
     <string name="reminder_pause">Pause</string>
@@ -74,7 +78,7 @@
     <string name="reminder_reason">Reason (required)</string>
     <string name="reminder_restore_hint">Restoring clears daily check-ins and keeps imported days.</string>
     <string name="reminder_delete_hint">Continue? Deletions and undo changes also sync to other devices.</string>
-    <string name="reminder_makeup_hint">Select missed days before today, including days in other months. Existing check-ins cannot be added again.</string>
+    <string name="reminder_makeup_hint">Select missed days before today, including days in other months. Tap a made-up day to undo it.</string>
     <string name="reminder_previous_month">Previous</string>
     <string name="reminder_next_month">Next</string>
     <string name="reminder_selected_days">Selected days: %1$d</string>

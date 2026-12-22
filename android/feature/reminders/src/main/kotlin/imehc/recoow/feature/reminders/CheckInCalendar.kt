@@ -30,11 +30,15 @@ import java.time.*
     val month = YearMonth.parse(monthKey)
     var selected by rememberSaveable(r?.id) { mutableStateOf(arrayListOf<String>()) }
     var note by rememberSaveable(r?.id) { mutableStateOf("") }
+    var undoMakeUpDay by rememberSaveable(r?.id) { mutableStateOf<String?>(null) }
     val allowed = selected.map(LocalDate::parse).filter { r?.canMakeUp(it, state.now, state.zone) == true }.toSet()
     val completions = r?.completions?.associateBy { it.date }.orEmpty()
     val weekdays = LocalResources.current.getStringArray(R.array.reminder_weekday_names)
+    val locale = LocalConfiguration.current.locales[0]
     val dateFormat = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL)
-        .withLocale(LocalConfiguration.current.locales[0])
+        .withLocale(locale)
+    val mediumDateFormat = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+        .withLocale(locale)
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
         RecoowCompactTopBar(stringResource(R.string.reminder_make_up), navigationIcon = { BackButton(onBack) }, action = {
             IconButton(enabled = r != null && allowed.isNotEmpty() && !state.busy,
@@ -55,7 +59,6 @@ import java.time.*
                             IconButton(onClick = { monthKey = month.minusMonths(1).toString() }, enabled = month > YearMonth.from(r.start(state.zone))) {
                                 Icon(painterResource(CommonR.drawable.ic_record_back), stringResource(R.string.reminder_previous_month), modifier = Modifier.size(20.dp))
                             }
-                            val locale = LocalConfiguration.current.locales[0]
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Text(month.format(java.time.format.DateTimeFormatter.ofPattern(if (locale.language == "zh") "yyyy年M月" else "MMM yyyy", locale)),
                                     style = MaterialTheme.typography.bodyLarge)
@@ -81,6 +84,7 @@ import java.time.*
                                         val madeUp = completions[day]?.kind == imehc.recoow.core.domain.reminders.CheckInKind.MAKE_UP
                                         val picked = day.toString() in selected
                                         val pick = { selected = ArrayList(if (picked) selected - day.toString() else selected + day.toString()) }
+                                        val onDayClick = { if (madeUp) undoMakeUpDay = day.toString() else pick() }
                                         val completion = if (!checked) null else stringResource(if (madeUp) R.string.reminder_calendar_made_up else R.string.reminder_calendar_checked_in)
                                         val dayModifier = Modifier.fillMaxWidth().heightIn(min = RecoowLayout.controlSize).testTag("makeup_$day").semantics {
                                             contentDescription = day.format(dateFormat)
@@ -94,14 +98,17 @@ import java.time.*
                                                     null, modifier = Modifier.size(10.dp))
                                             }
                                         }
+                                        val makeUpColor = RecoowPalette.warningColor(MaterialTheme.colorScheme.background.luminance() < 0.5f)
                                         if (picked) FilledTonalButton(onClick = pick, enabled = !state.busy, contentPadding = PaddingValues(0.dp),
                                             modifier = dayModifier, content = label)
-                                        else TextButton(onClick = pick, enabled = !state.busy && r.canMakeUp(day, state.now, state.zone),
+                                        else TextButton(onClick = onDayClick, enabled = !state.busy && (r.canMakeUp(day, state.now, state.zone) || madeUp),
                                             contentPadding = PaddingValues(0.dp), modifier = dayModifier,
-                                            colors = ButtonDefaults.textButtonColors(disabledContentColor = if (checked) {
-                                                if (madeUp) RecoowPalette.warningColor(MaterialTheme.colorScheme.background.luminance() < 0.5f)
-                                                else MaterialTheme.colorScheme.tertiary
-                                            } else MaterialTheme.colorScheme.onSurfaceVariant), content = label)
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = if (madeUp) makeUpColor else MaterialTheme.colorScheme.primary,
+                                                disabledContentColor = if (checked) {
+                                                    if (madeUp) makeUpColor else MaterialTheme.colorScheme.tertiary
+                                                } else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            ), content = label)
                                     }
                                 }
                             }
@@ -124,5 +131,27 @@ import java.time.*
                 }
             }
         }
+    }
+    if (r != null) undoMakeUpDay?.let(LocalDate::parse)?.takeIf { r.canUndoMakeUp(it) }?.let { day ->
+        val completionNote = completions[day]?.note?.takeIf { it.isNotBlank() }
+        AlertDialog(
+            onDismissRequest = { undoMakeUpDay = null },
+            title = { Text(stringResource(R.string.reminder_undo_make_up_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.reminder_undo_make_up_hint, day.format(mediumDateFormat)))
+                    if (completionNote != null) {
+                        Text(completionNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !state.busy, onClick = {
+                    vm.undoMakeUp(r, day)
+                    undoMakeUpDay = null
+                }) { Text(stringResource(R.string.reminder_undo_make_up)) }
+            },
+            dismissButton = { TextButton(onClick = { undoMakeUpDay = null }) { Text(stringResource(R.string.reminder_cancel)) } },
+        )
     }
 }

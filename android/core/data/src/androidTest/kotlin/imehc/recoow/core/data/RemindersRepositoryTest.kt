@@ -72,12 +72,29 @@ class RemindersRepositoryTest {
         val detail = host.access { Json.parseToJsonElement(it.records().snapshot("reminder_completions", "task:$start")!!.json).jsonObject }
         assertEquals(JsonNull, detail["deleted_at"])
     }
-    @Test fun continuousChallengeRejectsNewDayUntilMissedDayIsMadeUp() = runBlocking {
-        repository.save(draft(ScheduleKind.CONTINUOUS)); clock += 86_400_000
-        try { repository.act("task", ReminderAction.CHECK_IN); fail("Expected missing-day rejection") } catch (_: IllegalArgumentException) { }
-        repository.makeUp("task", setOf(start), "missed")
+    @Test fun continuousChallengeExtendsDeadlineWhenMissedAndSupportsUndoingMakeUp() = runBlocking {
+        repository.save(draft(ScheduleKind.CONTINUOUS).copy(targetDays = "2")); clock += 86_400_000
         repository.act("task", ReminderAction.CHECK_IN)
+        assertEquals(setOf(start.plusDays(1)), task().dates)
+        assertFalse(task().completed(zone))
+        assertEquals(start.plusDays(2), task().continuousDeadline(clock, zone))
+
+        // 补签第 1 天后提前完成；撤销补签后回到未完成，截止日期顺延至第 3 天。
+        repository.makeUp("task", setOf(start), "missed")
         assertEquals(setOf(start, start.plusDays(1)), task().dates)
+        assertTrue(task().completed(zone))
+
+        val makeUp = task().completions.single { it.date == start && it.kind == CheckInKind.MAKE_UP }
+        repository.deleteCompletion("task", start, expected = makeUp)
+        assertEquals(setOf(start.plusDays(1)), task().dates)
+        assertFalse(task().completed(zone))
+        assertNull(task().completedAt)
+
+        // 不补签第 1 天，在顺延后的第 3 天直接打卡即可完成挑战。
+        clock += 86_400_000
+        repository.act("task", ReminderAction.CHECK_IN)
+        assertEquals(setOf(start.plusDays(1), start.plusDays(2)), task().dates)
+        assertTrue(task().completed(zone))
     }
     @Test fun firstEditMaterializesLegacyHistoryAndLaterTombstonesNeverResurrect() = runBlocking {
         repository.save(draft())
