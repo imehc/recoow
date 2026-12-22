@@ -125,7 +125,6 @@ class ReminderNotificationRuntime @Inject constructor(@param:ApplicationContext 
         val expected = if (parts[2] == "lead" && r.lead > 0) occurrence - r.lead * 60_000L else if (parts[2] == "main") occurrence else return@withLock
         refreshAccess()
         if (!state.value.allowed || !r.enabled || r.paused || r.completed(zone) || day in r.dates || expected != scheduled || clock < scheduled || Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() > day) return@withLock
-        if (r.kind == ScheduleKind.CONTINUOUS && r.firstMissed(clock, zone) != null) return@withLock
         val click = Intent(Intent.ACTION_VIEW, Uri.Builder().scheme("recoow").authority("tool").appendPath("reminders").appendPath(r.id).build())
             .setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val content = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_reminder).setContentTitle(if (r.hasImage) r.title else "${r.icon} ${r.title}")

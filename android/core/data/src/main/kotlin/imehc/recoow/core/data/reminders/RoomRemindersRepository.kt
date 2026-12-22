@@ -89,7 +89,7 @@ class RoomRemindersRepository(private val host: DatabaseHost, private val device
         writer.saveInTransaction(db, legacyDetails(db, r) + allowed.sorted().map { completion(id, CheckIn(it, clock, CheckInKind.MAKE_UP, note.trim().ifEmpty { null })) })
     } }
     override suspend fun deleteCompletion(id: String, date: LocalDate, expected: CheckIn?) = host.access { db -> db.withTransaction {
-        val r = requireNotNull(current(db, id)); val detail = r.completions.single { it.date == date }
+        val r = requireNotNull(current(db, id)); val detail = r.completions.singleOrNull { it.date == date } ?: throw StaleReminderException()
         if (expected != null && detail != expected) throw StaleReminderException()
         writer.saveInTransaction(db, legacyDetails(db, r) + completion(id, detail, deleted = true))
     } }

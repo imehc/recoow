@@ -8,6 +8,7 @@ struct ReminderDetailView: View {
     @State private var reminderForCopying: ReminderRecord?
     @State private var reminderPendingDeletion: ReminderRecord?
     @State private var makeUpRequest: ReminderMakeUpRequest?
+    @State private var makeUpPendingUndo: ReminderMakeUpUndoRequest?
     @State private var earlyEndRequest: ReminderEarlyEndRequest?
     @State private var pauseRequest: ReminderPauseRequest?
 
@@ -49,6 +50,20 @@ struct ReminderDetailView: View {
                 ReminderPauseSheet(request: request, viewModel: viewModel)
             }
         }
+        .alert(
+            AppLocalization.string("确认撤销补签？"),
+            isPresented: .isPresent($makeUpPendingUndo),
+            presenting: makeUpPendingUndo
+        ) { request in
+            Button("撤销补签", role: .destructive) {
+                confirmUndoMakeUp(request)
+            }
+            Button("取消", role: .cancel) {
+                makeUpPendingUndo = nil
+            }
+        } message: { request in
+            Text(undoMakeUpMessage(for: request))
+        }
         .task(id: reminderID) {
             await viewModel.loadReminderIfNeeded(id: reminderID)
         }
@@ -78,6 +93,15 @@ struct ReminderDetailView: View {
                 LabeledContent("标题", value: reminder.title)
                 LabeledContent("类型", value: AppLocalization.string(reminder.scheduleKind.title))
                 LabeledContent("计划", value: reminder.scheduleTitle(locale: locale))
+                if let deadlineDate = reminder.continuousDeadlineDate() {
+                    LabeledContent(
+                        "截止日期",
+                        value: AppFormatters.date(
+                            milliseconds: RemindersViewModel.milliseconds(for: deadlineDate),
+                            locale: locale
+                        )
+                    )
+                }
                 if let nextOccurrenceDate = reminder.nextOccurrenceDate {
                     LabeledContent(
                         "下次提醒",
@@ -125,12 +149,21 @@ struct ReminderDetailView: View {
 
             if reminder.completionRecords.isEmpty == false {
                 Section("打卡记录") {
-                    ReminderCheckInCalendarView(reminder: reminder) { date in
-                        makeUpRequest = ReminderMakeUpRequest(
-                            reminder: reminder,
-                            preselectedDateKeys: [ReminderRecord.dateKey(for: date)]
-                        )
-                    }
+                    ReminderCheckInCalendarView(
+                        reminder: reminder,
+                        onRequestMakeUp: { date in
+                            makeUpRequest = ReminderMakeUpRequest(
+                                reminder: reminder,
+                                preselectedDateKeys: [ReminderRecord.dateKey(for: date)]
+                            )
+                        },
+                        onRequestUndoMakeUp: { completion in
+                            makeUpPendingUndo = ReminderMakeUpUndoRequest(
+                                reminder: reminder,
+                                completion: completion
+                            )
+                        }
+                    )
                 }
             }
 
@@ -248,6 +281,28 @@ struct ReminderDetailView: View {
     private func undoTodayCheckIn(_ reminder: ReminderRecord) {
         Task {
             await viewModel.undoTodayCheckIn(reminder)
+        }
+    }
+
+    private func undoMakeUpMessage(for request: ReminderMakeUpUndoRequest) -> String {
+        let dateText: String
+        if let date = ReminderRecord.date(fromDateKey: request.completion.dateKey) {
+            dateText = AppFormatters.date(
+                milliseconds: RemindersViewModel.milliseconds(for: date),
+                locale: locale
+            )
+        } else {
+            dateText = request.completion.dateKey
+        }
+
+        return AppLocalization.format("将移除 %@ 的补签记录，并重新计算打卡进度。", dateText)
+    }
+
+    private func confirmUndoMakeUp(_ request: ReminderMakeUpUndoRequest) {
+        makeUpPendingUndo = nil
+
+        Task {
+            await viewModel.undoMakeUp(request.reminder, dateKey: request.completion.dateKey)
         }
     }
 
@@ -405,6 +460,13 @@ struct ReminderMakeUpRequest: Identifiable {
     var preselectedDateKeys: Set<String> = []
 
     var id: String { reminder.id }
+}
+
+private struct ReminderMakeUpUndoRequest: Identifiable {
+    let reminder: ReminderRecord
+    let completion: ReminderCheckInCompletion
+
+    var id: String { "\(reminder.id):\(completion.dateKey)" }
 }
 
 struct ReminderMakeUpSheet: View {

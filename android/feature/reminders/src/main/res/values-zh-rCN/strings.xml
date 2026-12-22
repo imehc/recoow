@@ -18,6 +18,7 @@
     <string name="reminder_goal">坚持目标</string>
     <string name="reminder_start">开始时间</string>
     <string name="reminder_end">结束时间</string>
+    <string name="reminder_deadline">截止日期</string>
     <string name="reminder_target_days">目标天数</string>
     <string name="reminder_imported_days">导入已完成天数</string>
     <string name="reminder_imported_hint">导入天数计入进度，但不会生成逐日记录。</string>
@@ -62,6 +63,9 @@
     <string name="reminder_end_reason">结束原因</string>
     <string name="reminder_undo">撤销今日打卡</string>
     <string name="reminder_make_up">补签</string>
+    <string name="reminder_undo_make_up">撤销补签</string>
+    <string name="reminder_undo_make_up_title">确认撤销补签？</string>
+    <string name="reminder_undo_make_up_hint">将移除 %1$s 的补签记录，并重新计算打卡进度。</string>
     <string name="reminder_restore">恢复任务</string>
     <string name="reminder_resume">继续任务</string>
     <string name="reminder_pause">暂停任务</string>
@@ -74,7 +78,7 @@
     <string name="reminder_reason">原因（必填）</string>
     <string name="reminder_restore_hint">恢复将清空逐日打卡记录，保留导入天数。</string>
     <string name="reminder_delete_hint">确定执行此操作？删除和撤销会同步到其他设备。</string>
-    <string name="reminder_makeup_hint">选择今天之前的漏签日期，可跨月份多选。已打卡日期不可重复补签。</string>
+    <string name="reminder_makeup_hint">选择今天之前的漏签日期，可跨月份多选。点击已补签日期可撤销补签。</string>
     <string name="reminder_previous_month">上月</string>
     <string name="reminder_next_month">下月</string>
     <string name="reminder_selected_days">已选 %1$d 天</string>

@@ -237,6 +237,16 @@ final class RemindersViewModel {
         await persist(record)
     }
 
+    func undoMakeUp(_ reminder: ReminderRecord, dateKey: String) async {
+        var record = reminder
+        guard record.clearMakeUpCompletion(dateKey: dateKey) else {
+            errorMessage = AppLocalization.string("当前没有可撤销的补签")
+            return
+        }
+
+        await persist(record)
+    }
+
     func endEarly(_ reminder: ReminderRecord, reason: String) async {
         var record = reminder
         guard record.endEarly(reason: reason) else {

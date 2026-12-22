@@ -38,8 +38,8 @@ data class Reminder(val id: String, val revision: String, val title: String, val
         if (day < start) return null
         val end = when (kind) {
             ScheduleKind.SINGLE -> start
-            ScheduleKind.CONTINUOUS -> start.plusDays(targetDays.coerceAtLeast(1) - 1)
-            ScheduleKind.GOAL -> null
+            // 连续挑战漏签未补签时截止日期自动顺延，直至打满目标天数完成，不再按起始日锁死上限。
+            ScheduleKind.CONTINUOUS, ScheduleKind.GOAL -> null
             else -> endAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
         }
         if (end != null && day > end) return null
@@ -49,14 +49,28 @@ data class Reminder(val id: String, val revision: String, val title: String, val
         val minutes = if (timeMinutes > 0) timeMinutes else Instant.ofEpochMilli(scheduledAt).atZone(zone).let { it.hour * 60 + it.minute }
         return localTime(day, minutes, zone)
     }
+    /** 连续挑战的预计截止日期：每漏签一天且未补签，截止日期顺延一天。 */
+    fun continuousDeadline(now: Long, zone: ZoneId): LocalDate? {
+        if (kind != ScheduleKind.CONTINUOUS || completed(zone) || ended) return null
+        val remaining = (targetDays.coerceAtLeast(1) - totalCheckIns).coerceAtLeast(0)
+        if (remaining <= 0) return null
+        val start = start(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val base = when {
+            today < start -> start
+            today in dates -> today.plusDays(1)
+            else -> today
+        }
+        return base.plusDays(remaining - 1)
+    }
     fun missedWindow(now: Long, zone: ZoneId): ClosedRange<LocalDate>? {
         if (kind !in setOf(ScheduleKind.CONTINUOUS, ScheduleKind.GOAL) || completed(zone) || paused) return null
         val first = start(zone)
         val yesterday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(1)
-        val last = if (kind == ScheduleKind.CONTINUOUS) minOf(yesterday, first.plusDays(targetDays.coerceAtLeast(1) - 1)) else yesterday
-        return (first..last).takeIf { last >= first }
+        return (first..yesterday).takeIf { yesterday >= first }
     }
     fun canMakeUp(day: LocalDate, now: Long, zone: ZoneId) = missedWindow(now, zone)?.contains(day) == true && day !in dates
+    fun canUndoMakeUp(day: LocalDate) = completions.any { it.date == day && it.kind == CheckInKind.MAKE_UP }
     fun firstMissed(now: Long, zone: ZoneId): LocalDate? {
         val range = missedWindow(now, zone) ?: return null
         val completed = dates
@@ -67,8 +81,8 @@ data class Reminder(val id: String, val revision: String, val title: String, val
     }
     fun canCheckIn(now: Long, zone: ZoneId): Boolean {
         val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        return enabled && !completed(zone) && !paused && occurrence(day, zone) != null && day !in dates &&
-            (kind != ScheduleKind.CONTINUOUS || firstMissed(now, zone) == null)
+        // 连续挑战允许在不补签历史漏签的前提下直接打卡当天。
+        return enabled && !completed(zone) && !paused && occurrence(day, zone) != null && day !in dates
     }
     fun status(now: Long, zone: ZoneId): ReminderStatus = when {
         ended -> ReminderStatus.ENDED_EARLY
@@ -90,10 +104,6 @@ data class Reminder(val id: String, val revision: String, val title: String, val
         // iOS 的搜索范围含边界共 370 天。
         for (offset in 0L..370L) {
             val day = first.plusDays(offset)
-            if (kind == ScheduleKind.CONTINUOUS) {
-                val preceding = ChronoUnit.DAYS.between(start(zone), day)
-                if (completed.count { it >= start(zone) && it < day }.toLong() != preceding) continue
-            }
             val occurrence = occurrence(day, zone) ?: continue
             if (occurrence > now && day !in completed) result += occurrence
             if (result.size == count) break

@@ -255,6 +255,33 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         return min(progressTotalDays, totalCheckInDays)
     }
 
+    /// 连续挑战的预计截止日期：每漏签一天且未补签，截止日期顺延一天。
+    func continuousDeadlineDate(on date: Date = Date(), calendar: Calendar = .current) -> Date? {
+        guard scheduleKind == .continuousDays,
+              isCompleted == false,
+              isEndedEarly == false,
+              let remainingDays = progressRemainingDays,
+              remainingDays > 0 else {
+            return nil
+        }
+
+        let startDay = calendar.startOfDay(for: scheduledDate)
+        let today = calendar.startOfDay(for: date)
+        let baseDay: Date
+        if today < startDay {
+            baseDay = startDay
+        } else if isOccurrenceCompleted(on: today, calendar: calendar) {
+            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else {
+                return nil
+            }
+            baseDay = tomorrow
+        } else {
+            baseDay = today
+        }
+
+        return calendar.date(byAdding: .day, value: remainingDays - 1, to: baseDay)
+    }
+
     var progressRemainingDays: Int? {
         guard let progressTotalDays else { return nil }
         return max(0, progressTotalDays - progressCompletedDays)
@@ -319,10 +346,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
             return false
         }
 
-        if scheduleKind == .continuousDays {
-            return firstMissedCheckInDate(before: date, calendar: calendar) == nil
-        }
-
+        // 连续挑战允许在不补签历史漏签的前提下直接打卡当天。
         return true
     }
 
@@ -354,7 +378,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         firstMissedCheckInDate() != nil
     }
 
-    /// 全部可补签日期：任务起始日到昨天（连续挑战不超出结束日）之间尚未打卡的日子，升序。
+    /// 全部可补签日期：任务起始日到昨天之间尚未打卡的日子，升序。
     func missedCheckInDates(before date: Date = Date(), calendar: Calendar = .current) -> [Date] {
         guard let window = missedCheckInWindow(calendar: calendar, before: date) else { return [] }
 
@@ -385,12 +409,9 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         let startDay = calendar.startOfDay(for: scheduledDate)
         let today = calendar.startOfDay(for: date)
         guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else { return nil }
+        guard yesterday >= startDay else { return nil }
 
-        let endDay = scheduleKind == .continuousDays ? continuousEndDay(calendar: calendar) : yesterday
-        let lastDay = min(yesterday, endDay)
-        guard lastDay >= startDay else { return nil }
-
-        return (startDay, lastDay)
+        return (startDay, yesterday)
     }
 
     func currentStreakDays(on date: Date = Date(), calendar: Calendar = .current) -> Int {
@@ -502,18 +523,13 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
                 calendar: calendar
             )
         case .continuousDays:
-            let endDate = calendar.date(
-                byAdding: .day,
-                value: max(1, continuousDays) - 1,
-                to: calendar.startOfDay(for: scheduledDate)
-            )
+            // 漏签未补签时截止日期自动顺延，直至打满目标天数完成，不再按起始日锁死上限。
             return recurringDates(
                 allowedWeekdays: nil,
-                endDate: endDate,
+                endDate: nil,
                 maxCount: maxCount,
                 from: referenceDate,
-                calendar: calendar,
-                requiresContinuousChain: true
+                calendar: calendar
             )
         case .dailyGoal:
             return recurringDates(
@@ -699,6 +715,15 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         return true
     }
 
+    /// 撤销指定日期的补签记录；只允许撤销补签，避免误删普通打卡。
+    mutating func clearMakeUpCompletion(dateKey: String) -> Bool {
+        guard completionRecords.contains(where: { $0.dateKey == dateKey && $0.kind == .makeUp }) else {
+            return false
+        }
+
+        return clearOccurrenceCompletion(dateKey: dateKey)
+    }
+
     nonisolated static func weekdayTitle(_ weekday: Int) -> String {
         switch weekday {
         case 1:
@@ -776,9 +801,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
             effectiveEndDay = endDate.map { calendar.startOfDay(for: $0) }
         case .weekdays, .weekly:
             effectiveEndDay = endDate.map { calendar.startOfDay(for: $0) }
-        case .continuousDays:
-            effectiveEndDay = continuousEndDay(calendar: calendar)
-        case .dailyGoal:
+        case .continuousDays, .dailyGoal:
             effectiveEndDay = nil
         }
 
@@ -804,8 +827,7 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         endDate: Date?,
         maxCount: Int,
         from referenceDate: Date,
-        calendar: Calendar,
-        requiresContinuousChain: Bool = false
+        calendar: Calendar
     ) -> [Date] {
         var dates: [Date] = []
         let startDay = calendar.startOfDay(for: scheduledDate)
@@ -823,7 +845,6 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
             let weekdayMatches = allowedWeekdays?.contains(weekday) ?? true
 
             if weekdayMatches,
-               (requiresContinuousChain == false || isContinuityReady(for: currentDay, calendar: calendar)),
                let occurrence = dateByApplyingReminderTime(to: currentDay, calendar: calendar),
                isOccurrenceCompleted(on: occurrence, calendar: calendar) == false,
                occurrence > referenceDate {
@@ -895,36 +916,5 @@ struct ReminderRecord: Identifiable, Codable, Hashable, Sendable, FetchableRecor
         }
 
         return count
-    }
-
-    private func continuousEndDay(calendar: Calendar) -> Date {
-        calendar.date(
-            byAdding: .day,
-            value: max(1, continuousDays) - 1,
-            to: calendar.startOfDay(for: scheduledDate)
-        ) ?? calendar.startOfDay(for: scheduledDate)
-    }
-
-    private func isContinuityReady(for targetDay: Date, calendar: Calendar) -> Bool {
-        guard scheduleKind == .continuousDays else { return true }
-
-        let startDay = calendar.startOfDay(for: scheduledDate)
-        let targetDay = calendar.startOfDay(for: targetDay)
-        guard targetDay > startDay else { return true }
-        guard let previousDay = calendar.date(byAdding: .day, value: -1, to: targetDay) else { return true }
-
-        var currentDay = startDay
-        while currentDay <= previousDay {
-            if isOccurrenceCompleted(on: currentDay, calendar: calendar) == false {
-                return false
-            }
-
-            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: currentDay) else {
-                break
-            }
-            currentDay = nextDay
-        }
-
-        return true
     }
 }

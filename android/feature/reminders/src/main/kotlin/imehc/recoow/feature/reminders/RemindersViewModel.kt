@@ -85,6 +85,11 @@ class RemindersViewModel @Inject constructor(private val repository: RemindersRe
     }
     fun makeup(r: Reminder) { saved["reminderMakeup"] = r.id }
     fun saveMakeup(id: String, dates: Set<LocalDate>, note: String) = action { repository.makeUp(id, dates, note); saved["reminderMakeup"] = null }
+    fun undoMakeUp(r: Reminder, date: LocalDate) = action {
+        val completion = r.completions.firstOrNull { it.date == date && it.kind == CheckInKind.MAKE_UP }
+            ?: throw IllegalArgumentException("No make-up completion on $date")
+        repository.deleteCompletion(r.id, date, expected = completion)
+    }
     fun deleteCompletion(r: Reminder, date: LocalDate) = action { repository.deleteCompletion(r.id, date) }
     fun delete(r: Reminder) = action { repository.delete(r.id, r.revision); saved["reminderDetail"] = null }
     fun refreshNotifications() { viewModelScope.launch { notifications.refreshAccess(); notifications.requestReconcile() } }

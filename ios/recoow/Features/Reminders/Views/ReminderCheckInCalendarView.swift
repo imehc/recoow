@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 打卡记录的日历视图：按月份标记已打卡的日期。
 ///
-/// - 普通打卡：主题色实心；补签：主题色浅底 + 描边，点按后在下方显示该天的补签备注。
+/// - 普通打卡：主题色实心；补签：主题色浅底 + 描边，点按后在下方显示该天补签信息（含备注）与撤销入口。
 /// - 未打卡且可补签的日期：主题色虚线，点按进入补签。
 ///
 /// 只呈现已有的 `completionRecords`，不参与打卡、补签、连续天数等业务计算。
@@ -12,13 +12,19 @@ struct ReminderCheckInCalendarView: View {
 
     let reminder: ReminderRecord
     let onRequestMakeUp: ((Date) -> Void)?
+    let onRequestUndoMakeUp: ((ReminderCheckInCompletion) -> Void)?
 
     @State private var visibleMonth: Date
     @State private var selectedMakeUpDateKey: String?
 
-    init(reminder: ReminderRecord, onRequestMakeUp: ((Date) -> Void)? = nil) {
+    init(
+        reminder: ReminderRecord,
+        onRequestMakeUp: ((Date) -> Void)? = nil,
+        onRequestUndoMakeUp: ((ReminderCheckInCompletion) -> Void)? = nil
+    ) {
         self.reminder = reminder
         self.onRequestMakeUp = onRequestMakeUp
+        self.onRequestUndoMakeUp = onRequestUndoMakeUp
 
         let records = reminder.completionRecords
         let latestCompletionDate = records.last.flatMap { ReminderRecord.date(fromDateKey: $0.dateKey) }
@@ -35,15 +41,17 @@ struct ReminderCheckInCalendarView: View {
             weekdayHeader
             calendarGrid(makeUpDateKeys: makeUpDateKeys)
 
-            if let selectedMakeUpNote {
+            if let selectedMakeUp = selectedMakeUpCompletion {
                 Divider()
-                Text(selectedMakeUpNote)
-                    .font(AppDesign.metadataFont)
-                    .foregroundStyle(AppPalette.secondaryInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                selectedMakeUpBar(selectedMakeUp)
             }
         }
         .padding(.vertical, 4)
+        .onChange(of: reminder.completionRecords) { _, _ in
+            if selectedMakeUpCompletion == nil {
+                selectedMakeUpDateKey = nil
+            }
+        }
     }
 
     // MARK: - 月份导航
@@ -192,21 +200,29 @@ struct ReminderCheckInCalendarView: View {
     private func dayCell(_ date: Date, makeUpDateKeys: Set<String>) -> some View {
         let dateKey = ReminderRecord.dateKey(for: date, calendar: calendar)
         let completion = completionsByKey[dateKey]
+        let isMakeUp = completion?.kind == .makeUp
+        let isMakeUpSelected = isMakeUp && selectedMakeUpDateKey == dateKey
         let isMakeUpEligible = completion == nil && makeUpDateKeys.contains(dateKey)
         let isPlainDay = completion == nil && isMakeUpEligible == false
 
         return Button {
             handleTap(date: date, dateKey: dateKey, completion: completion, isMakeUpEligible: isMakeUpEligible)
         } label: {
-            dayVisual(for: date, completionKind: completion?.kind, isMakeUpEligible: isMakeUpEligible)
+            dayVisual(
+                for: date,
+                completionKind: completion?.kind,
+                isMakeUpEligible: isMakeUpEligible,
+                isSelected: isMakeUpSelected
+            )
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(recordAccessibilityText(for: date, completion: completion))
-        .accessibilityHint(isMakeUpEligible ? AppLocalization.string("点击可补签") : "")
+        .accessibilityHint(dayAccessibilityHint(isMakeUp: isMakeUp, isMakeUpEligible: isMakeUpEligible))
+        .accessibilityAddTraits(isMakeUpSelected ? .isSelected : [])
         .accessibilityHidden(isPlainDay)
     }
 
-    /// 只有点按补签日期才展示该天备注；点按打卡、未打卡或可补签日期都会先隐藏已有备注。
+    /// 只有点按补签日期才展示该天补签详情与撤销入口；再次点按同一补签日期可收起。
     private func handleTap(
         date: Date,
         dateKey: String,
@@ -222,13 +238,14 @@ struct ReminderCheckInCalendarView: View {
             return
         }
 
-        selectedMakeUpDateKey = dateKey
+        selectedMakeUpDateKey = selectedMakeUpDateKey == dateKey ? nil : dateKey
     }
 
     private func dayVisual(
         for date: Date,
         completionKind: ReminderCheckInCompletionKind?,
-        isMakeUpEligible: Bool
+        isMakeUpEligible: Bool,
+        isSelected: Bool
     ) -> some View {
         let isToday = calendar.isDateInToday(date)
         let isFuture = date > Date()
@@ -244,13 +261,13 @@ struct ReminderCheckInCalendarView: View {
                 if completionKind == .checkIn {
                     Capsule().fill(AppPalette.accent)
                 } else if completionKind == .makeUp {
-                    Capsule().fill(AppPalette.accent.opacity(0.18))
+                    Capsule().fill(AppPalette.accent.opacity(isSelected ? 0.28 : 0.18))
                 }
             }
             .padding(3)
             .overlay {
                 if completionKind == .makeUp {
-                    Capsule().strokeBorder(AppPalette.accent, lineWidth: 1)
+                    Capsule().strokeBorder(AppPalette.accent, lineWidth: isSelected ? 2 : 1)
                 } else if completionKind == nil && isToday {
                     Capsule().strokeBorder(AppPalette.accent, lineWidth: 1.5)
                 } else if completionKind == nil && isMakeUpEligible {
@@ -262,6 +279,65 @@ struct ReminderCheckInCalendarView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
+    }
+
+    private func selectedMakeUpBar(_ completion: ReminderCheckInCompletion) -> some View {
+        let headerText: String = {
+            let formattedDate = ReminderRecord.date(fromDateKey: completion.dateKey, calendar: calendar)
+                .map(dateText(for:)) ?? completion.dateKey
+            return AppLocalization.format("%@ · 补签", formattedDate)
+        }()
+
+        let info = VStack(alignment: .leading, spacing: 2) {
+            Text(headerText)
+                .font(AppDesign.metadataFont)
+                .foregroundStyle(AppPalette.ink)
+
+            if let note = completion.note, note.isEmpty == false {
+                Text(note)
+                    .font(AppDesign.metadataFont)
+                    .foregroundStyle(AppPalette.secondaryInk)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                info
+                undoMakeUpButton(for: completion)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                info
+                undoMakeUpButton(for: completion)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func undoMakeUpButton(for completion: ReminderCheckInCompletion) -> some View {
+        if let onRequestUndoMakeUp {
+            Button(role: .destructive) {
+                onRequestUndoMakeUp(completion)
+            } label: {
+                Label("撤销补签", systemImage: "arrow.uturn.backward.circle")
+                    .font(AppDesign.metadataFont)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .fixedSize()
+        }
+    }
+
+    private func dayAccessibilityHint(isMakeUp: Bool, isMakeUpEligible: Bool) -> String {
+        if isMakeUp {
+            return AppLocalization.string("点击查看或撤销补签")
+        }
+        if isMakeUpEligible {
+            return AppLocalization.string("点击可补签")
+        }
+        return ""
     }
 
     private func numberColor(completionKind: ReminderCheckInCompletionKind?, isFuture: Bool) -> Color {
@@ -302,14 +378,14 @@ struct ReminderCheckInCalendarView: View {
             .joined(separator: AppLocalization.string("列表分隔符"))
     }
 
-    private var selectedMakeUpNote: String? {
+    private var selectedMakeUpCompletion: ReminderCheckInCompletion? {
         guard let selectedMakeUpDateKey,
               let completion = completionsByKey[selectedMakeUpDateKey],
               completion.kind == .makeUp else {
             return nil
         }
 
-        return completion.note
+        return completion
     }
 
     private func dateText(for date: Date) -> String {
